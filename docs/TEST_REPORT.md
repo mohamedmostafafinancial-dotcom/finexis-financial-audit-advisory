@@ -21,3 +21,10 @@ Not covered: PostgreSQL, Docker, other 12 report kinds visually, Arabic OCR, mob
 - SQLite: `python3 -m unittest discover -s tests` -> 126 tests, OK (baseline v1.0.0 was 86; tests/test_api.py garbage-.xlsx case now expects 400 instead of 500).
 - PostgreSQL 14 (pgserver, schema reset per test, `FINEXIS_TEST_DATABASE_URL`): 126 tests, 124 pass, 2 errors. Both are test_backup_* : built-in backup supports SQLite only (use pg_dump). Not a data defect, but unresolved for PostgreSQL.
 - Not run: Docker build (Docker unavailable), frontend CDP test for the new UI (UI not rebuilt), load/concurrency tests, production deployment tests.
+
+
+## v1.1.0 final results (Dec 5, 2026, real runs)
+- Unit/API (SQLite): `python3 -m unittest discover -s tests` -> 126 tests, OK.
+- Frontend (headless Chrome CDP, scripts/run_frontend_tests.sh): 32/32 checks pass, including 21 nav sections, AR-RTL default, EN-LTR switch, calculator trace, risk heatmap, client portal confinement, no uncaught JS exceptions.
+- PostgreSQL 14 (pgserver, schema reset per test): 126 run, 124 pass, 2 errors: test_backup_restore_roundtrip and test_backup_tamper_detected. The built-in backup is SQLite-only; PostgreSQL needs pg_dump. Known limitation, not fixed in v1.1.0.
+- Not run: Docker build (Docker unavailable in the test environment), load tests, production deployment tests. No production-readiness claim is made.

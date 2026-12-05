@@ -21,7 +21,7 @@ const check=(n,ok,d)=>{results.push({n,ok:!!ok,d});console.log((ok?"PASS ":"FAIL
  await ev("(()=>{const s=(id,v)=>{const e=document.getElementById(id);e.value=v};s('email','manager@demo.finexis.invalid');s('pw','wrong-password');document.getElementById('loginbtn').click()})()");
  check("wrong password shows error",await waitFor("document.getElementById('loginerr').innerText.length>0"));
  await ev("(()=>{document.getElementById('pw').value="+JSON.stringify(pw)+";document.getElementById('loginbtn').click()})()");
- check("login succeeds, 16 nav sections",await waitFor("document.querySelectorAll('nav a[data-nav]').length===16"));
+ check("login succeeds, 21 nav sections",await waitFor("document.querySelectorAll('nav a[data-nav]').length===21"));
  check("dashboard KPIs render",await waitFor("document.querySelectorAll('.kpi').length>=8"));
  check("dashboard has SVG charts from approved data",await waitFor("document.querySelectorAll('svg rect').length>0"));
  await shot("dashboard_ar");
@@ -36,7 +36,7 @@ const check=(n,ok,d)=>{results.push({n,ok:!!ok,d});console.log((ok?"PASS ":"FAIL
  await ev("[...document.querySelectorAll('nav a')].find(a=>a.innerText==='English').click()");await sleep(900);
  check("switch to English gives LTR",await ev("document.documentElement.dir==='ltr'&&document.querySelector('nav a[data-nav=dash]').innerText==='Dashboard'"));
  await shot("dashboard_en");
- await ev("document.querySelector('nav a[data-nav=\"risk\"]').click()");await sleep(1200);
+ await ev("document.querySelector('nav a[data-nav=\"audit\"]').click()");await sleep(1500);
  check("risk heatmap renders 25 cells",await ev("document.querySelectorAll('#heatmap div').length===25"));await shot("risk_en");
  check("no uncaught JS exceptions",errs.length===0,errs.join(" | "));
  // portal confinement

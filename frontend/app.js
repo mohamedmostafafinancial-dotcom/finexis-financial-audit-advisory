@@ -1,33 +1,37 @@
 "use strict";
 const PORTAL = document.getElementById("app").dataset.mode === "portal";
-const S = {lang: localStorage.lang || "ar", token: sessionStorage.token || null, user: null, page: "dash", clients: [], cid: "", from: "", to: "", cat: []};
+const S = {lang: localStorage.lang || "ar", token: sessionStorage.token || null, user: null, page: "dash", clients: [], cid: "", eid: "", from: "", to: "", cat: []};
 const L = {
- ar: {dash:"لوحة التحكم",clients:"العملاء والتكليفات",audit:"التدقيق",documents:"المستندات",analysis:"التحليل المالي",valuation:"التقييم",dd:"العناية الواجبة",feasibility:"دراسات الجدوى",restructuring:"إعادة الهيكلة",cost:"التكاليف والموازنات",ifrs:"المعايير الدولية",tax:"الضرائب والزكاة",risk:"المخاطر",ai:"المساعد الذكي",reports:"التقارير",admin:"الإدارة",
+ ar: {dash:"لوحة التحكم",clients:"العملاء",engagements:"التكليفات",audit:"إدارة المراجعة",wpapers:"أوراق العمل",evidence:"الأدلة",tb:"ميزان المراجعة",sampling:"العينات",findings:"النتائج والملاحظات",analysis:"التحليل المالي",dd:"العناية الواجبة",valuation:"التقييم",feasibility:"دراسات الجدوى",restructuring:"إعادة الهيكلة",costeng:"هندسة التكاليف",fpa:"التخطيط والتحليل",ifrs:"المعايير الدولية",tax:"الضرائب والزكاة",reports:"التقارير",portal:"بوابة العميل",admin:"الإدارة",
   demo:"DEMONSTRATION DATA – FICTIONAL",email:"البريد",password:"كلمة المرور",otp:"رمز التحقق (إن وُجد)",login:"دخول",logout:"خروج",run:"تشغيل",save:"حفظ النموذج",all:"كل العملاء",from:"من",to:"إلى",
   basis:"الأساس",gen:"إنشاء التقرير",lang:"English",client:"العميل",upload:"رفع ورقة ميزان المراجعة",none:"لا توجد بيانات",formula:"المعادلة والمدخلات",verify:"التحقق من سلسلة التدقيق",backup:"نسخة احتياطية",
-  portal:"بوابة العميل",kind:"النوع",status:"الحالة",title:"العنوان",analyze:"تحليل",approve:"اعتماد",progress:"التقدم",due:"الاستحقاق",outdocs:"مستندات مطلوبة",fin:"المؤشرات المالية",engs:"التكليفات",download:"تحميل"},
- en: {dash:"Dashboard",clients:"Clients & Engagements",audit:"Audit",documents:"Documents",analysis:"Financial Analysis",valuation:"Valuation",dd:"Due Diligence",feasibility:"Feasibility",restructuring:"Restructuring",cost:"Cost & FP&A",ifrs:"IFRS",tax:"Tax & Zakat",risk:"Risk",ai:"AI Assistant",reports:"Reports",admin:"Administration",
+  kind:"النوع",status:"الحالة",title:"العنوان",analyze:"تحليل",approve:"اعتماد",progress:"التقدم",due:"الاستحقاق",outdocs:"مستندات مطلوبة",fin:"المؤشرات المالية",engs:"التكليفات",download:"تحميل",
+  new:"جديد",create:"إنشاء",workflow:"سير المراجعة",stage:"المرحلة",start:"بدء",submit:"تقديم",return:"إرجاع",evi:"مرفقات",savenote:"يُحفظ تلقائيا",send:"إرسال",message:"رسالة",preview:"معاينة",accept:"قبول",reject:"رفض",replay:"إعادة تشغيل",evaluate:"تقييم",import:"استيراد",mapping:"ربط الأعمدة (JSON)",statements:"القوائم المالية",archive:"أرشفة",restore:"استعادة",open:"فتح"},
+ en: {dash:"Dashboard",clients:"Clients",engagements:"Engagements",audit:"Audit Management",wpapers:"Working Papers",evidence:"Evidence",tb:"Trial Balance",sampling:"Sampling",findings:"Findings",analysis:"Financial Analysis",dd:"Due Diligence",valuation:"Valuation",feasibility:"Feasibility",restructuring:"Restructuring",costeng:"Cost Engineering",fpa:"FP&A",ifrs:"IFRS",tax:"Tax & Zakat",reports:"Reports",portal:"Client portal",admin:"Administration",
   demo:"DEMONSTRATION DATA – FICTIONAL",email:"Email",password:"Password",otp:"One-time code (if enabled)",login:"Sign in",logout:"Sign out",run:"Run",save:"Save model",all:"All clients",from:"From",to:"To",
   basis:"Basis",gen:"Generate report",lang:"العربية",client:"Client",upload:"Upload trial balance",none:"No data",formula:"Formula and inputs",verify:"Verify audit chain",backup:"Backup",
-  portal:"Client portal",kind:"Type",status:"Status",title:"Title",analyze:"Analyze",approve:"Approve",progress:"Progress",due:"Due",outdocs:"Outstanding documents",fin:"Financial indicators",engs:"Engagements",download:"Download"}};
+  kind:"Type",status:"Status",title:"Title",analyze:"Analyze",approve:"Approve",progress:"Progress",due:"Due",outdocs:"Outstanding documents",fin:"Financial indicators",engs:"Engagements",download:"Download",
+  new:"New",create:"Create",workflow:"Audit workflow",stage:"Stage",start:"Start",submit:"Submit",return:"Return",evi:"Attachments",savenote:"autosaves",send:"Send",message:"Message",preview:"Preview",accept:"Accept",reject:"Reject",replay:"Replay",evaluate:"Evaluate",import:"Import",mapping:"Column mapping (JSON)",statements:"Financial statements",archive:"Archive",restore:"Restore",open:"Open"}};
 const t = k => (L[S.lang][k] || k);
-const NAV = ["dash","clients","audit","documents","analysis","valuation","dd","feasibility","restructuring","cost","ifrs","tax","risk","ai","reports","admin"];
-const SECTION = {audit:["audit"],analysis:["analysis"],valuation:["valuation"],dd:["dd"],feasibility:["feasibility"],restructuring:["restructuring"],cost:["cost","fpa"],ifrs:["ifrs"],tax:["tax"],risk:["risk"]};
+const NAV = ["dash","clients","engagements","audit","wpapers","evidence","tb","sampling","findings","analysis","dd","valuation","feasibility","restructuring","costeng","fpa","ifrs","tax","reports","portal","admin"];
+const SECTION = {analysis:["analysis"],valuation:["valuation"],dd:["dd"],feasibility:["feasibility"],restructuring:["restructuring"],costeng:["cost"],fpa:["fpa"],ifrs:["ifrs"],tax:["tax"],audit:["audit"]};
 function h(tag, attrs, ...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{})){if(k==="on")for(const[ev,fn]of Object.entries(v))e.addEventListener(ev,fn);else if(k==="class")e.className=v;else if(v!==undefined&&v!==null)e.setAttribute(k,v)}
  for(const c of kids.flat())if(c!==null&&c!==undefined&&c!==false)e.append(c.nodeType?c:document.createTextNode(String(c)));return e}
 async function api(method, path, body){const r=await fetch(path,{method,headers:{"Content-Type":"application/json",...(S.token?{Authorization:"Bearer "+S.token}:{})},body:body?JSON.stringify(body):undefined});
  let j={};try{j=await r.json()}catch(e){}if(!r.ok){const er=new Error(j.error||r.statusText);er.code=j.code;er.status=r.status;throw er}return j}
-const pick = o => S.lang==="ar" ? (o.title_ar||o.name_ar||o.title_en||o.name_en) : (o.title_en||o.name_en||o.title_ar||o.name_ar);
+const pick = o => S.lang==="ar" ? (o.title_ar||o.name_ar||o.title_en||o.name_en||o.key||o) : (o.title_en||o.name_en||o.title_ar||o.name_ar||o.key||o);
 const fmt = v => v===null||v===undefined ? "–" : (typeof v==="number"? v.toLocaleString("en-US",{maximumFractionDigits:2}) : (/^-?\d+(\.\d+)?$/.test(String(v)) ? Number(v).toLocaleString("en-US",{maximumFractionDigits:2}) : String(v)));
 function setLang(l){S.lang=l;localStorage.lang=l;document.documentElement.lang=l;document.documentElement.dir=l==="ar"?"rtl":"ltr";render()}
 
-function svgBars(data, key, label){ // simple bar chart, drill-down by click
- const w=360,hh=160,max=Math.max(1,...data.map(d=>Math.abs(Number(d[key])||0)));const ns="http://www.w3.org/2000/svg";const s=document.createElementNS(ns,"svg");s.setAttribute("viewBox",`0 0 ${w} ${hh+24}`);s.setAttribute("style","width:100%;max-width:440px;height:auto");
+function svgBars(data, key, label){const w=360,hh=160,max=Math.max(1,...data.map(d=>Math.abs(Number(d[key])||0)));const ns="http://www.w3.org/2000/svg";const s=document.createElementNS(ns,"svg");s.setAttribute("viewBox",`0 0 ${w} ${hh+24}`);s.setAttribute("style","width:100%;max-width:440px;height:auto");
  data.forEach((d,i)=>{const v=Number(d[key])||0,bw=w/data.length-10,x=i*(w/data.length)+5,bh=Math.abs(v)/max*hh;const r=document.createElementNS(ns,"rect");r.setAttribute("x",x);r.setAttribute("y",hh-bh);r.setAttribute("width",bw);r.setAttribute("height",bh);r.setAttribute("fill",v<0?"#b00020":"#0B2545");
   const tt=document.createElementNS(ns,"title");tt.textContent=`${d.period}: ${fmt(v)}`;r.append(tt);s.append(r);const tx=document.createElementNS(ns,"text");tx.setAttribute("x",x+bw/2);tx.setAttribute("y",hh+14);tx.setAttribute("font-size","10");tx.setAttribute("text-anchor","middle");tx.textContent=d.period;s.append(tx)});
  return h("div",{class:"card"},h("b",{},label),s)}
 function table(rows, cols){if(!rows||!rows.length)return h("p",{},t("none"));cols=cols||Object.keys(rows[0]).filter(k=>typeof rows[0][k]!=="object").slice(0,8);
  return h("table",{},h("tr",{},cols.map(c=>h("th",{},c))),rows.map(r=>h("tr",{},cols.map(c=>h("td",{class:/^-?[\d.,]+$/.test(String(r[c]))?"num":""},fmt(r[c]))))))}
+const errBox=()=>h("p",{class:"err"});
+const actBtn=(label,fn)=>h("button",{class:"alt",on:{click:async ev=>{const b=ev.target;b.disabled=true;try{await fn()}catch(e){alert(e.message)}b.disabled=false;render()}}},label);
+const engName=async()=>{const es=await api("GET","/api/engagements");return es};
 
 async function loginView(root, msg){
  const e=h("input",{type:"email",id:"email",autocomplete:"username"}),p=h("input",{type:"password",id:"pw",autocomplete:"current-password"}),o=h("input",{id:"otp",inputmode:"numeric"}),er=h("div",{class:"err",id:"loginerr"},msg||"");
@@ -46,41 +50,185 @@ async function render(){const app=document.getElementById("app");app.replaceChil
  app.append(h("div",{class:"shell"},navEl,main));
  try{ if(S.user.role==="client_user") await portalView(main); else await VIEWS[S.page](main)}catch(e){main.append(h("p",{class:"err"},e.message))}}
 
-const clientSel=(onch)=>{const s=h("select",{id:"clientsel",on:{change:ev=>{S.cid=ev.target.value;onch&&onch()}}},h("option",{value:""},t("all")),S.clients.map(c=>h("option",{value:c.id,...(S.cid===c.id?{selected:""}:{})},pick(c))));return s};
+const clientSel=(onch)=>{const s=h("select",{id:"clientsel",on:{change:ev=>{S.cid=ev.target.value;S.eid="";onch&&onch()}}},h("option",{value:""},t("all")),S.clients.map(c=>h("option",{value:c.id,...(S.cid===c.id?{selected:""}:{})},pick(c))));return s};
+const engSel=es=>h("select",{id:"engsel",on:{change:e=>{S.eid=e.target.value;render()}}},h("option",{value:""},"–"),es.map(e=>h("option",{value:e.id,...(S.eid===e.id?{selected:""}:{})},(e.number?e.number+" ":"")+(e.title||e.service_category||""))));
 const need=()=>{if(!S.cid&&S.clients.length)S.cid=S.clients[0].id};
 
+function field(label, el){return h("label",{},label,el)}
+function formCard(title, fields, btnLabel, ongo){const btn=h("button",{on:{click:async()=>{try{await ongo()}catch(e){alert(e.message)}}}},btnLabel);return h("div",{class:"card"},h("h3",{},title),h("div",{class:"form"},fields),btn)}
+
 const VIEWS={
- async dash(m){const q=new URLSearchParams();if(S.cid)q.set("client_id",S.cid);if(S.from)q.set("from",S.from);if(S.to)q.set("to",S.to);const d=await api("GET","/api/dashboard?"+q);
-  const names={total_clients:S.lang==="ar"?"العملاء":"Clients",active_engagements:S.lang==="ar"?"تكليفات نشطة":"Active engagements",completed_engagements:S.lang==="ar"?"مكتملة":"Completed",pending_reviews:S.lang==="ar"?"مراجعات معلقة":"Pending reviews",advisory_projects:S.lang==="ar"?"مشاريع استشارية":"Advisory projects",reports_generated:S.lang==="ar"?"تقارير":"Reports",outstanding_requests:S.lang==="ar"?"طلبات معلقة":"Outstanding requests",high_risk_engagements:S.lang==="ar"?"عالية المخاطر":"High-risk engagements"};
-  const drill={pending_reviews:"audit",reports_generated:"reports",total_clients:"clients",active_engagements:"clients",outstanding_requests:"documents"};
-  m.append(h("div",{class:"bar"},h("h2",{},t("dash")),h("div",{},clientSel(render)," ",h("input",{type:"date",id:"dfrom",value:S.from,on:{change:e=>{S.from=e.target.value;render()}}}),h("input",{type:"date",id:"dto",value:S.to,on:{change:e=>{S.to=e.target.value;render()}}}))),
-   h("div",{class:"kpis"},Object.entries(d.kpis).map(([k,v])=>h("div",{class:"kpi",on:{click:()=>{if(drill[k]){S.page=drill[k];render()}}}},h("b",{},fmt(v)),names[k]||k))));
+ async dash(m){const q=new URLSearchParams();if(S.cid)q.set("client_id",S.cid);if(S.from)q.set("from",S.from);if(S.to)q.set("to",S.to);
+  const d=await api("GET","/api/dashboard?"+q);const pd=await api("GET","/api/practice/dashboard").catch(()=>null);
+  m.append(h("div",{class:"bar"},h("h2",{},t("dash")),h("div",{},clientSel(render)," ",h("input",{type:"date",id:"dfrom",value:S.from,on:{change:e=>{S.from=e.target.value;render()}}}),h("input",{type:"date",id:"dto",value:S.to,on:{change:e=>{S.to=e.target.value;render()}}}))));
+  if(pd){const names={active_clients:S.lang==="ar"?"عملاء نشطون":"Active clients",active_engagements:S.lang==="ar"?"تكليفات نشطة":"Active engagements",pending_reviews:S.lang==="ar"?"مراجعات معلقة":"Pending reviews",overdue_tasks:S.lang==="ar"?"مهام متأخرة":"Overdue tasks",open_findings:S.lang==="ar"?"نتائج مفتوحة":"Open findings",engagement_revenue_active:S.lang==="ar"?"إيراد نشط":"Active revenue",team_workload:S.lang==="ar"?"أعباء الفريق":"Team workload",completion_rate:S.lang==="ar"?"نسبة الإنجاز %":"Completion %",high_risk_engagements:S.lang==="ar"?"عالية المخاطر":"High-risk"};
+   const drill={active_clients:"clients",active_engagements:"engagements",pending_reviews:"wpapers",open_findings:"findings",overdue_tasks:"audit",high_risk_engagements:"engagements"};
+   m.append(h("div",{class:"kpis",id:"pkpis"},["active_clients","active_engagements","pending_reviews","overdue_tasks","open_findings","engagement_revenue_active","completion_rate","high_risk_engagements","team_workload"].map(k=>k==="team_workload"?
+    h("div",{class:"kpi"},h("b",{},(pd.team_workload||[]).length),names[k],h("small",{},(pd.team_workload||[]).slice(0,3).map(w=>w.user+": "+w.open_items).join("، "))):
+    h("div",{class:"kpi",on:{click:()=>{if(drill[k]){S.page=drill[k];render()}}}},h("b",{},fmt(pd[k])),names[k]))));}
   m.append(h("p",{class:"tag"},t("basis")+": "+d.data_basis));
   if(d.financial.length){m.append(svgBars(d.financial,"revenue",S.lang==="ar"?"الإيرادات":"Revenue"),svgBars(d.financial,"net_income",S.lang==="ar"?"صافي الدخل":"Net income"),svgBars(d.financial,"cash",S.lang==="ar"?"النقد":"Cash"))}
   m.append(h("h3",{},t("fin")),h("div",{class:"card"},table(d.financial)),h("h3",{},t("engs")),h("div",{class:"card"},table(d.engagements,["title","status","progress","due_date","risk_level"])),h("h3",{},t("outdocs")),h("div",{class:"card"},table(d.outstanding_documents)))},
- async clients(m){const eng=await api("GET","/api/engagements");m.append(h("h2",{},t("clients")),h("div",{class:"card"},table(S.clients,["name_en","name_ar","sector","country","currency"])),h("div",{class:"card"},table(eng,["title","type","status","progress","due_date","risk_level"])))},
- async documents(m){need();const ds=await api("GET","/api/datasets");const docs=await api("GET","/api/documents");
-  const f=h("input",{type:"file",id:"tbfile",accept:".xlsx,.xls,.csv"});const out=h("pre",{id:"importout"},"");
-  const up=h("button",{id:"importbtn",on:{click:async()=>{const file=f.files[0];if(!file)return;const buf=new Uint8Array(await file.arrayBuffer());let b="";buf.forEach(c=>b+=String.fromCharCode(c));
-   try{const r=await api("POST","/api/datasets/import",{client_id:S.cid,filename:file.name,content_b64:btoa(b),period_label:"imported"});out.textContent=JSON.stringify({rows:r.rows,validation:r.validation},null,1);}catch(e){out.textContent=e.message}}}},t("upload"));
-  m.append(h("div",{class:"bar"},h("h2",{},t("documents")),clientSel(render)),h("div",{class:"card"},f," ",up,out),h("h3",{},"Datasets"),h("div",{class:"card"},table(ds,["period_label","period_end","status","source_filename","rows"])),h("h3",{},t("documents")),h("div",{class:"card"},table(docs,["filename","classification","status","created_at"])))},
- async risk(m){await calcView(m,"risk",async()=>{const hm=await api("GET","/api/risks/heatmap"+(S.cid?"?client_id="+S.cid:""));const g=h("div",{class:"heat",id:"heatmap"});const sc=c=>c.likelihood*c.impact;g.append(...hm.cells.map(c=>h("div",{style:"background:"+(sc(c)>=15?"#b00020":sc(c)>=8?"#e08a00":"#2a8a4a"),title:"L"+c.likelihood+" x I"+c.impact+": "+c.risks.join(",")},c.count?c.risks.join(", "):sc(c))));return g})},
- async ai(m){need();const kinds=await api("GET","/api/ai/kinds");const sel=h("select",{id:"aikind"},kinds.map(k=>h("option",{value:k},k)));const out=h("div",{id:"aiout"});
-  m.append(h("div",{class:"bar"},h("h2",{},t("ai")),clientSel(render)),h("div",{class:"card"},sel," ",h("button",{on:{click:async()=>{try{const r=await api("POST","/api/ai/analyze",{client_id:S.cid,kind:sel.value,lang:S.lang});out.replaceChildren(h("pre",{},JSON.stringify(r,null,1)))}catch(e){out.replaceChildren(h("p",{class:"err"},e.message))}}}},t("analyze")),h("p",{class:"tag"},S.lang==="ar"?"مساعد قائم على قواعد، لا يرحّل قيودا، ويعرض مصادره.":"Rule-based assistant. It cannot post entries and cites its sources."),out))},
+
+ async clients(m){m.append(h("div",{class:"bar"},h("h2",{},t("clients"))));
+  m.append(formCard(t("new"),[
+   field(S.lang==="ar"?"الاسم (إنجليزي)":"Name (EN)",h("input",{id:"cname"})),
+   field(S.lang==="ar"?"الاسم (عربي)":"Name (AR)",h("input",{id:"cnamear"})),
+   field(S.lang==="ar"?"الدولة":"Country",h("input",{id:"ccountry",value:"Saudi Arabia"})),
+   field(S.lang==="ar"?"العملة":"Currency",h("input",{id:"ccur",value:"SAR"})),
+   field(S.lang==="ar"?"القطاع":"Sector",h("input",{id:"csector"}))],t("create"),
+   async()=>{await api("POST","/api/clients",{name_en:document.getElementById("cname").value,name_ar:document.getElementById("cnamear").value,country:document.getElementById("ccountry").value,currency:document.getElementById("ccur").value,sector:document.getElementById("csector").value});S.clients=await api("GET","/api/clients");render()}));
+  const q=h("input",{id:"cq",placeholder:S.lang==="ar"?"بحث":"Search",on:{input:async()=>{S.clients=await api("GET","/api/clients?q="+encodeURIComponent(q.value)).catch(()=>S.clients);render()}}});
+  m.append(h("div",{class:"card"},q,table(S.clients.map(c=>({...c})),["number","name_en","name_ar","sector","country","currency","archived"])));
+  m.append(h("div",{class:"card"},S.clients.map(c=>h("button",{class:"alt",style:"margin:2px",on:{click:async()=>{try{await api("POST",`/api/clients/${c.id}/${c.archived?"restore":"archive"}`);S.clients=await api("GET","/api/clients");render()}catch(e){alert(e.message)}}}},(c.archived?t("restore"):t("archive"))+": "+pick(c)))))},
+
+ async engagements(m){const es=await api("GET","/api/engagements");const cats=await api("GET","/api/service-categories").catch(()=>[]);
+  m.append(h("div",{class:"bar"},h("h2",{},t("engagements")),clientSel(render)));
+  need();
+  m.append(formCard(t("new"),[
+   field(t("client"),clientSel(render)),
+   field(S.lang==="ar"?"الفئة":"Category",h("select",{id:"ecat"},(cats||[]).map(c=>h("option",{value:c.key||c},pick(c))))),
+   field(S.lang==="ar"?"المخاطر":"Risk",h("select",{id:"erisk"},["low","medium","high"].map(r=>h("option",{value:r},r)))),
+   field(S.lang==="ar"?"البداية":"Start",h("input",{id:"estart",type:"date",value:"2026-01-01"})),
+   field(S.lang==="ar"?"النهاية":"End",h("input",{id:"eend",type:"date",value:"2026-12-31"})),
+   field(S.lang==="ar"?"قيمة العقد":"Contract value",h("input",{id:"evalue"})),
+   field(S.lang==="ar"?"الأهمية":"Materiality",h("input",{id:"emat"}))],t("create"),
+   async()=>{const r=await api("POST","/api/engagements",{client_id:S.cid,service_category:document.getElementById("ecat").value,risk_level:document.getElementById("erisk").value,start_date:document.getElementById("estart").value,end_date:document.getElementById("eend").value,contract_value:document.getElementById("evalue").value||"0",materiality:document.getElementById("emat").value||"0"});S.eid=r.id;render()}));
+  m.append(h("div",{class:"card"},table(es.map(e=>({...e})),["number","title","service_category","status","progress","risk_level","start_date","end_date"])));
+  m.append(h("div",{class:"card"},h("h3",{},t("workflow")),engSel(es)," ",actBtn(S.lang==="ar"?"تهيئة المراحل الـ20":"Init 20 stages",async()=>{if(!S.eid)return;await api("POST",`/api/engagements/${S.eid}/stages/init`)}),
+   S.eid?await workflowView(S.eid):null))},
+
+ async audit(m){const es=await api("GET","/api/engagements");const ap=await api("GET","/api/approvals").catch(()=>[]);
+  m.append(h("div",{class:"bar"},h("h2",{},t("audit")),engSel(es)));
+  if(S.eid)m.append(h("div",{class:"card"},await workflowView(S.eid)));
+  m.append(h("div",{class:"card"},h("h3",{},S.lang==="ar"?"الاعتمادات":"Approvals"),table(ap,["entity_type","action","user","level","reason","created_at"])));
+  const hm=await api("GET","/api/risks/heatmap"+(S.cid?"?client_id="+S.cid:"")).catch(()=>null);
+  if(hm){const g=h("div",{class:"heat",id:"heatmap"});const sc=c=>c.likelihood*c.impact;g.append(...hm.cells.map(c=>h("div",{style:"background:"+(sc(c)>=15?"#b00020":sc(c)>=8?"#e08a00":"#2a8a4a"),title:"L"+c.likelihood+" x I"+c.impact+": "+c.risks.join(",")},c.count?c.risks.join(", "):sc(c))));m.append(h("div",{class:"card"},h("h3",{},S.lang==="ar"?"خريطة المخاطر":"Risk heatmap"),g))}
+  await calcView(m,"audit")},
+
+ async wpapers(m){const es=await api("GET","/api/engagements");const cats=await api("GET","/api/working-paper-categories").catch(()=>[]);
+  m.append(h("div",{class:"bar"},h("h2",{},t("wpapers")),engSel(es)));
+  const wps=S.eid?await api("GET","/api/working-papers?engagement_id="+S.eid):await api("GET","/api/working-papers");
+  m.append(formCard(t("new"),[field(S.lang==="ar"?"المرجع":"Ref",h("select",{id:"wref"},"ABCDEFGHIJKLMNOP".split("").map(l=>h("option",{value:l},l)))),field(t("title"),h("input",{id:"wtitle"}))],t("create"),
+   async()=>{if(!S.eid)throw new Error("choose an engagement");await api("POST","/api/working-papers",{engagement_id:S.eid,ref_letter:document.getElementById("wref").value,title:document.getElementById("wtitle").value});render()}));
+  const list=h("div",{class:"card"},table(wps,["number","title","category_en","status","version","preparer","reviewer"]));
+  m.append(list);
+  m.append(h("div",{class:"card"},wps.map(w=>h("button",{class:"alt",style:"margin:2px",on:{click:async()=>{const full=await api("GET","/api/working-papers/"+w.id);wpEditor(m,full)}}},t("open")+" "+w.number))))},
+
+ async evidence(m){need();const docs=await api("GET","/api/documents");
+  m.append(h("div",{class:"bar"},h("h2",{},t("evidence")),clientSel(render)));
+  const f=h("input",{type:"file",id:"evfile"});const out=h("pre",{},"");
+  m.append(h("div",{class:"card"},f," ",h("button",{id:"evup",on:{click:async()=>{const file=f.files[0];if(!file)return;const buf=new Uint8Array(await file.arrayBuffer());let b="";buf.forEach(c=>b+=String.fromCharCode(c));
+   try{const r=await api("POST","/api/documents",{client_id:S.cid,filename:file.name,content_b64:btoa(b)});out.textContent=JSON.stringify({id:r.id,classification:r.classification},null,1);render()}catch(e){out.textContent=e.message}}}},t("upload")),out));
+  m.append(h("div",{class:"card"},table(docs,["filename","classification","review_status","version","created_at"])));
+  const pv=h("div",{class:"card",id:"evpreview"});
+  m.append(h("div",{class:"card"},docs.map(d=>h("span",{style:"display:inline-block;margin:3px"},h("button",{class:"alt",on:{click:async()=>{try{const p=await api("GET",`/api/documents/${d.id}/preview`);pv.replaceChildren(h("h3",{},d.filename),h("pre",{},p.text||JSON.stringify(p,null,1)))}catch(e){pv.replaceChildren(h("p",{class:"err"},e.message))}}}},t("preview")+" "+d.filename),
+   actBtn(t("accept"),()=>api("POST",`/api/documents/${d.id}/review`,{decision:"accepted"})),actBtn(t("reject"),()=>api("POST",`/api/documents/${d.id}/review`,{decision:"rejected",reason:"rejected in review"}))))),pv)},
+
+ async tb(m){need();const ds=await api("GET","/api/datasets");
+  m.append(h("div",{class:"bar"},h("h2",{},t("tb")),clientSel(render)));
+  const f=h("input",{type:"file",id:"tbfile",accept:".xlsx,.xls,.csv"});const map=h("textarea",{id:"tbmap",rows:2,placeholder:'{"account":"A","description":"B","debit":"C","credit":"D"}'});const out=h("pre",{id:"importout"},"");
+  m.append(h("div",{class:"card"},h("h3",{},t("import")),f," ",h("label",{},t("mapping"),map)," ",
+   h("button",{id:"prevbtn",on:{click:async()=>{const file=f.files[0];if(!file)return;const buf=new Uint8Array(await file.arrayBuffer());let b="";buf.forEach(c=>b+=String.fromCharCode(c));try{out.textContent=JSON.stringify(await api("POST","/api/datasets/preview",{filename:file.name,content_b64:btoa(b)}),null,1)}catch(e){out.textContent=e.message}}}},t("preview"))," ",
+   h("button",{id:"importbtn",on:{click:async()=>{const file=f.files[0];if(!file)return;const buf=new Uint8Array(await file.arrayBuffer());let b="";buf.forEach(c=>b+=String.fromCharCode(c));
+    const body={client_id:S.cid,filename:file.name,content_b64:btoa(b),period_label:"imported"};if(map.value.trim())body.column_map=JSON.parse(map.value);
+    try{const r=await api("POST","/api/datasets/import",body);out.textContent=JSON.stringify({rows:r.rows,validation:r.validation},null,1)}catch(e){out.textContent=e.message}}}},t("import")),out));
+  m.append(h("h3",{},"Datasets"),h("div",{class:"card"},table(ds,["period_label","period_end","status","source_filename","rows"])));
+  const st=h("div",{class:"card",id:"stmtout"});const sel=h("select",{id:"dssel"},ds.map(d=>h("option",{value:d.id},d.period_label)));
+  m.append(h("div",{class:"card"},h("h3",{},t("statements")),sel," ",h("button",{id:"stmtbtn",on:{click:async()=>{try{const r=await api("GET","/api/statements?dataset_id="+sel.value);st.replaceChildren(h("pre",{},JSON.stringify(r,null,1)))}catch(e){st.replaceChildren(h("p",{class:"err"},e.message))}}}},t("run")),st))},
+
+ async sampling(m){const es=await api("GET","/api/engagements");const runs=await api("GET","/api/sampling").catch(()=>[]);
+  m.append(h("div",{class:"bar"},h("h2",{},t("sampling")),engSel(es)));
+  const meth=h("select",{id:"smeth"},["random","systematic","stratified","mus","risk_based"].map(x=>h("option",{value:x},x)));
+  const pop=h("textarea",{id:"spop",rows:3,placeholder:"id,amount\n1,1500\n2,2200"});
+  const out=h("pre",{id:"sout"},"");
+  m.append(formCard(t("new"),[field(S.lang==="ar"?"الطريقة":"Method",meth),field(S.lang==="ar"?"حد الخطأ المقبول":"Tolerable misstatement",h("input",{id:"stol",value:"10000"})),field(S.lang==="ar"?"البذرة":"Seed",h("input",{id:"sseed",value:"42"})),field(S.lang==="ar"?"المجتمع (CSV)":"Population CSV",pop)],t("run"),
+   async()=>{if(!S.eid)throw new Error("choose an engagement");const r=await api("POST","/api/sampling",{engagement_id:S.eid,method:meth.value,tolerable_misstatement:document.getElementById("stol").value,seed:document.getElementById("sseed").value,population_csv:pop.value});out.textContent=JSON.stringify({id:r.id,selected_count:r.result.selected_count,population_hash:r.population_hash},null,1);render()}));
+  m.append(out,h("div",{class:"card"},table(runs,["name","method","seed","selected_count","created_at"])));
+  m.append(h("div",{class:"card"},runs.map(r=>h("span",{style:"display:inline-block;margin:3px"},actBtn(t("replay")+" "+r.name,async()=>{const x=await api("POST",`/api/sampling/${r.id}/replay`);alert("identical: "+x.identical)}),actBtn(t("evaluate")+" "+r.name,()=>api("POST",`/api/sampling/${r.id}/evaluate`,{exceptions:[]}))))))},
+
+ async findings(m){const fs=await api("GET","/api/findings").catch(()=>[]);const es=await api("GET","/api/engagements");
+  const ajes=S.eid?await api("GET","/api/adjusting-entries?engagement_id="+S.eid).catch(()=>[]):await api("GET","/api/adjusting-entries").catch(()=>[]);
+  m.append(h("div",{class:"bar"},h("h2",{},t("findings")),engSel(es)));
+  m.append(h("div",{class:"card"},table(fs,["title","severity","status","category"])));
+  const fbtns=fs.map(f=>h("span",{style:"display:inline-block;margin:3px"},
+   ["responded","resolved","closed","accepted_risk"].map(st=>actBtn(f.title+": "+st,()=>api("POST",`/api/findings/${f.id}/status`,{status:st})))));
+  m.append(h("div",{class:"card"},fbtns));
+  const ajeForm=formCard(t("new"),[field(S.lang==="ar"?"مدين":"Debit account",h("input",{id:"ajd"})),field(S.lang==="ar"?"دائن":"Credit account",h("input",{id:"ajc"})),field(S.lang==="ar"?"المبلغ":"Amount",h("input",{id:"aja"})),field(S.lang==="ar"?"الوصف":"Description",h("input",{id:"ajdesc"}))],t("create"),
+   async()=>{if(!S.eid)throw new Error("choose an engagement");await api("POST","/api/adjusting-entries",{engagement_id:S.eid,debit_account:document.getElementById("ajd").value,credit_account:document.getElementById("ajc").value,amount:document.getElementById("aja").value,description:document.getElementById("ajdesc").value});render()});
+  const abtns=ajes.map(a=>h("span",{style:"display:inline-block;margin:3px"},
+   ["submit","approve","reject","post"].map(ac=>actBtn(a.number+": "+ac,()=>api("POST",`/api/adjusting-entries/${a.id}/action`,{action:ac,reason:"reviewed"})))));
+  m.append(h("h3",{},S.lang==="ar"?"القيود التسويية":"Adjusting entries"),ajeForm,
+   h("div",{class:"card"},table(ajes,["number","debit_account","credit_account","amount","status","classification","posting_status"])),
+   h("div",{class:"card"},abtns));
+  const ms=S.eid?await api("GET",`/api/engagements/${S.eid}/misstatements`).catch(()=>null):null;
+  if(ms)m.append(h("div",{class:"card"},h("h3",{},S.lang==="ar"?"جدول الأخطاء":"Misstatement schedule"),h("pre",{},JSON.stringify(ms,null,1))))},
  async reports(m){need();const kinds=await api("GET","/api/report-kinds");const dl=await api("GET","/api/deliverables"+(S.cid?"?client_id="+S.cid:""));
   const k=h("select",{id:"rkind"},kinds.map(x=>h("option",{value:x.kind},pick(x))));const lg=h("select",{id:"rlang"},h("option",{value:"ar"},"العربية"),h("option",{value:"en"},"English"));const out=h("div",{id:"rout"});
   const dlbtn=(d,f)=>h("button",{class:"alt",on:{click:async()=>{const r=await fetch(`/api/deliverables/${d.id}/file/${f}`,{headers:{Authorization:"Bearer "+S.token}});if(!r.ok){alert("not approved / not available");return}const u=URL.createObjectURL(await r.blob());const a=h("a",{href:u,download:`${d.kind}.${f}`});document.body.append(a);a.click();a.remove()}}},f.toUpperCase());
   m.append(h("div",{class:"bar"},h("h2",{},t("reports")),clientSel(render)),h("div",{class:"card"},k," ",lg," ",h("button",{id:"genbtn",on:{click:async()=>{try{await api("POST","/api/reports",{client_id:S.cid,kind:k.value,lang:lg.value,formats:["pdf","docx","xlsx"]});render()}catch(e){out.replaceChildren(h("p",{class:"err"},e.message))}}}},t("gen")),out),
    h("div",{class:"card"},h("table",{},h("tr",{},["kind","lang","status","files"].map(c=>h("th",{},c))),dl.map(d=>h("tr",{},h("td",{},d.kind),h("td",{},d.lang),h("td",{},d.status),h("td",{},["pdf","docx","xlsx"].map(f=>dlbtn(d,f)),d.status!=="approved"?h("button",{on:{click:async()=>{try{await api("POST",`/api/deliverables/${d.id}/approve`);render()}catch(e){alert(e.message)}}}},t("approve")):null))))))},
- async admin(m){const out=h("pre",{id:"adminout"});const u=await api("GET","/api/users").catch(()=>[]);const al=await api("GET","/api/auditlog").catch(()=>[]);
-  m.append(h("h2",{},t("admin")),h("div",{class:"card"},table(u,["email","role","active","mfa_enabled"])),h("div",{class:"card"},h("button",{id:"verifybtn",on:{click:async()=>{out.textContent=JSON.stringify(await api("GET","/api/auditlog/verify"))}}},t("verify"))," ",h("button",{class:"alt",on:{click:async()=>{try{out.textContent=JSON.stringify(await api("POST","/api/backup"))}catch(e){out.textContent=e.message}}}},t("backup")),out),h("div",{class:"card"},table(Array.isArray(al)?al.slice(0,30):[],["ts","action","entity","entity_id"])))},
- async audit(m){await calcView(m,"audit",async()=>{need();const e=await api("GET","/api/workpapers").catch(()=>[]);return h("div",{class:"card"},h("h3",{},"Workpapers"),table(e,["kind","status","created_at"]))})}
+
+ async portal(m){need();const msgs=await api("GET","/api/messages"+(S.cid?"?client_id="+S.cid:"")).catch(()=>[]);const notes=await api("GET","/api/notifications").catch(()=>[]);const qs=await api("GET","/api/portal/queries"+(S.cid?"?client_id="+S.cid:"")).catch(()=>[]);
+  const body=h("textarea",{id:"msgbody",rows:3});const out=h("pre",{},"");
+  m.append(h("div",{class:"bar"},h("h2",{},t("portal")),clientSel(render)),
+   h("div",{class:"card"},h("h3",{},t("message")),body," ",h("button",{id:"sendbtn",on:{click:async()=>{try{await api("POST","/api/messages",{client_id:S.cid,body:body.value});render()}catch(e){out.textContent=e.message}}}},t("send")),out),
+   h("div",{class:"card"},h("h3",{},S.lang==="ar"?"الرسائل":"Messages"),table(msgs,["body","sender","created_at"])),
+   h("div",{class:"card"},h("h3",{},S.lang==="ar"?"الإشعارات":"Notifications"),table(notes,["text","read","created_at"])),
+   h("div",{class:"card"},h("h3",{},S.lang==="ar"?"استفسارات البوابة":"Portal queries"),table(qs,["body","status","created_at"])))},
+
+ async admin(m){const out=h("pre",{id:"adminout"});const u=await api("GET","/api/users").catch(()=>[]);const al=await api("GET","/api/auditlog").catch(()=>[]);const ss=await api("GET","/api/auth/sessions").catch(()=>[]);
+  const rates=await api("GET","/api/fx/rates").catch(()=>[]);
+  m.append(h("h2",{},t("admin")),h("div",{class:"card"},table(u,["email","role","active","mfa_enabled"])),
+   h("div",{class:"card"},h("h3",{},S.lang==="ar"?"الجلسات":"Sessions"),table(ss,["created_at","ip","current"])," ",h("button",{class:"alt",on:{click:async()=>{try{out.textContent=JSON.stringify(await api("POST","/api/auth/sessions/revoke-others"))}catch(e){out.textContent=e.message}}}},S.lang==="ar"?"إلغاء الجلسات الأخرى":"Revoke other sessions")),
+   h("div",{class:"card"},h("h3",{},"FX"),
+    field(S.lang==="ar"?"من":"Base",h("input",{id:"fxb",value:"USD"})),field(S.lang==="ar"?"إلى":"Quote",h("input",{id:"fxq",value:"SAR"})),field(S.lang==="ar"?"السعر":"Rate",h("input",{id:"fxr"})),field(S.lang==="ar"?"التاريخ":"Date",h("input",{id:"fxd",type:"date",value:"2026-01-01"})),field(S.lang==="ar"?"المصدر":"Source",h("input",{id:"fxs",value:"demo"})),
+    h("button",{on:{click:async()=>{try{await api("POST","/api/fx/rates",{base:document.getElementById("fxb").value,quote:document.getElementById("fxq").value,rate:document.getElementById("fxr").value,rate_date:document.getElementById("fxd").value,source:document.getElementById("fxs").value});render()}catch(e){alert(e.message)}}}},t("create")),table(rates,["base","quote","rate","rate_date","source"])),
+   h("div",{class:"card"},h("button",{id:"verifybtn",on:{click:async()=>{out.textContent=JSON.stringify(await api("GET","/api/auditlog/verify"))}}},t("verify"))," ",h("button",{class:"alt",on:{click:async()=>{try{out.textContent=JSON.stringify(await api("POST","/api/backup"))}catch(e){out.textContent=e.message}}}},t("backup")),out),
+   h("div",{class:"card"},table(Array.isArray(al)?al.slice(0,30):[],["ts","action","entity","entity_id"])))}
 };
-for(const k of ["analysis","valuation","dd","feasibility","restructuring","cost","ifrs","tax"])VIEWS[k]=m=>calcView(m,k);
+for(const k of ["analysis","valuation","dd","feasibility","restructuring","costeng","fpa","ifrs","tax"])VIEWS[k]=m=>calcView(m,k);
+
+async function workflowView(eid){
+ const wf=await api("GET",`/api/engagements/${eid}/workflow`);
+ const box=h("div",{class:"flow",id:"flow"});
+ const boxBtn=(st,act)=>actBtn(st.seq+". "+act,()=>api("POST",`/api/stages/${st.id}/action`,{action:act,reason:"reviewed in app"}));
+ wf.stages.forEach(st=>{const cls=st.status==="approved"?"ok":st.status==="submitted"?"wait":st.status==="returned"?"bad":st.status==="in_progress"?"cur":"";
+  box.append(h("div",{class:"chev "+cls,title:st.key+" – "+st.status+(st.overdue?" (overdue)":"")},st.seq+". "+(S.lang==="ar"?st.name_ar||st.key:st.name_en||st.key),
+   h("div",{class:"chevbtns"},
+    st.status==="pending"||st.status==="returned"?boxBtn(st,t("start")):null,
+    st.status==="in_progress"?boxBtn(st,t("submit")):null,
+    st.status==="submitted"?[boxBtn(st,t("approve")),boxBtn(st,t("return"))]:null)))});
+ return h("div",{},h("p",{class:"tag"},(wf.completion_pct||0)+"% – "+(wf.overdue_count||0)+" overdue"),box);
+}
+
+function wpEditor(m, w){
+ const old=m.querySelector("#wpeditor");if(old)old.remove();
+ const fields=["objectives","risk_assessment","procedures","sample_details","findings_text","conclusion"];
+ const nums=["opening","debit","credit"];
+ const ed=h("div",{class:"card",id:"wpeditor"},h("h3",{},w.number+" – "+w.title),h("p",{class:"tag"},w.status+" v"+w.version+" | "+t("savenote")),h("p",{class:"tag"},S.lang==="ar"?"المستوى التالي: ":"Next level: "+(w.next_reviewer_role||"–")));
+ const els={};
+ for(const f of fields){const el=h("textarea",{rows:3});el.value=w[f]||"";els[f]=el;ed.append(field(S.lang==="ar"?f:f,el))}
+ for(const f of nums){const el=h("input",{});el.value=w[f]||"0";els[f]=el;ed.append(field(f,el))}
+ const ev=h("input",{id:"wpev"});ev.value=(w.evidence_refs||[]).join(",");ed.append(field("evidence_refs",ev));
+ const msg=h("p",{class:"tag"},"");
+ let timer=null;
+ const save=async()=>{const body={base_version:w.version,evidence_refs:ev.value.split(",").map(s=>s.trim()).filter(Boolean)};
+  for(const f of fields)body[f]=els[f].value;for(const f of nums)body[f]=els[f].value;
+  try{const r=await api("PUT","/api/working-papers/"+w.id,body);w.version=r.version;w.status=r.status;msg.textContent=(S.lang==="ar"?"حُفظ v":"saved v")+r.version+" "+new Date().toLocaleTimeString();msg.className="tag"}
+  catch(e){msg.textContent=e.message;msg.className="err";if(e.code==="version_conflict"){alert(e.message);render()}}};
+ for(const f of [...fields,...nums]){els[f].addEventListener("input",()=>{clearTimeout(timer);timer=setTimeout(save,800)})}
+ ev.addEventListener("change",save);
+ const ab=(act)=>actBtn(act,()=>api("POST",`/api/working-papers/${w.id}/action`,{action:act,reason:act==="reopen"?"documented reopening reason":act==="return"?"returned for correction":act==="reject"?"rejected in review":undefined}));
+ ed.append(h("div",{},ab("submit"),ab("review"),ab("return"),ab("reject"),ab("reopen")),msg,
+  h("button",{class:"alt",on:{click:async()=>{const vs=await api("GET",`/api/working-papers/${w.id}/versions`);msg.textContent="";msg.append(h("pre",{},JSON.stringify(vs.map(v=>({version:v.version,saved_at:v.saved_at,note:v.note})),null,1)))}}},S.lang==="ar"?"النسخ":"Versions"));
+ m.append(ed);ed.scrollIntoView();
+}
 
 async function calcView(m, sec, extra){need();const keys=SECTION[sec]||[sec];const items=S.cat.filter(c=>keys.includes(c.section));
  const sel=h("select",{id:"calcsel"},items.map(c=>h("option",{value:c.key},pick(c))));const box=h("div",{id:"calcbox"});
- m.append(h("div",{class:"bar"},h("h2",{},t(sec)),clientSel(render)),h("div",{class:"card"},sel),box);
+ if(!items.length){box.append(h("p",{},t("none")))}
+ m.append(h("div",{class:"card"},sel),box);
  if(extra)m.append(await extra());
  const load=async()=>{if(!sel.value)return;const sc=await api("GET","/api/calc/"+sel.value+"/schema");const inputs={};const form=h("div",{class:"form"});const out=h("div",{id:"calcout"});
   const ds=(await api("GET","/api/datasets").catch(()=>[])).filter(d=>d.client_id===S.cid&&d.status==="approved");
@@ -89,7 +237,7 @@ async function calcView(m, sec, extra){need();const keys=SECTION[sec]||[sec];con
    else if(f.type==="dataset"){el=h("select",{},h("option",{value:""},"–"),ds.map(d=>h("option",{value:d.id},d.period_label)))}
    else if(f.type==="dataset_multi"){el=h("select",{multiple:""},ds.map(d=>h("option",{value:d.id},d.period_label)))}
    else if(["table","list","json"].includes(f.type)){el=h("textarea",{rows:4})}
-   else el=h("input",{type:f.type==="number"?"text":"text"});
+   else el=h("input",{type:"text"});
    const set=()=>{inputs[f.key]=el.value};
    if(f.type==="dataset_multi"){el.addEventListener("change",()=>inputs[f.key]=[...el.selectedOptions].map(o=>o.value));inputs[f.key]=[]}
    else if(["table","list","json"].includes(f.type)){el.value=JSON.stringify(f.default);inputs[f.key]=f.default;el.addEventListener("change",()=>{try{inputs[f.key]=JSON.parse(el.value);el.style.borderColor=""}catch(e){el.style.borderColor="#b00020"}})}
@@ -98,7 +246,7 @@ async function calcView(m, sec, extra){need();const keys=SECTION[sec]||[sec];con
   const result=r=>{out.replaceChildren(...[r.summary?h("pre",{},JSON.stringify(r.summary,null,1)):null,h("h3",{},t("formula")),h("pre",{},JSON.stringify(r.trace||r,null,1)),(r.warnings||[]).length?h("p",{class:"err"},r.warnings.join(" | ")):null])};
   box.replaceChildren(h("div",{class:"card"},form,h("button",{id:"runbtn",on:{click:async()=>{try{result(await api("POST","/api/calc/"+sel.value,{inputs}))}catch(e){out.replaceChildren(h("p",{class:"err"},e.message))}}}},t("run"))," ",
    h("button",{class:"alt",on:{click:async()=>{try{const r=await api("POST","/api/models",{client_id:S.cid,kind:sel.value,inputs,name:sel.value});out.replaceChildren(h("p",{class:"ok"},"saved "+r.id))}catch(e){out.replaceChildren(h("p",{class:"err"},e.message))}}}},t("save")),out))};
-  sel.addEventListener("change",load);await load()}
+  sel.addEventListener("change",load);if(items.length)await load()}
 
 async function portalView(m){const p=await api("GET","/api/portal/summary");m.append(h("h2",{},t("portal")+": "+pick(p.client)),h("div",{class:"card"},table(p.engagements,["title","status","progress","due_date"])),h("h3",{},t("outdocs")),h("div",{class:"card"},table(p.requests,["title","status","due_date"])),h("h3",{},t("reports")),h("div",{class:"card"},table(p.deliverables,["kind","lang","status"])))}
 if(S.token)boot();else render();

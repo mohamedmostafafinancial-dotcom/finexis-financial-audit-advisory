@@ -23,3 +23,22 @@ button{background:var(--navy);color:#fff;cursor:pointer;border:0}button.alt{back
 .heat{display:grid;grid-template-columns:repeat(5,1fr);gap:3px;max-width:420px}.heat div{padding:8px;text-align:center;color:#fff;font-size:12px;min-height:44px}
 pre{background:#0b25450d;padding:8px;overflow:auto;max-height:280px;direction:ltr;text-align:left}
 .tag{background:#eef1f7;border-radius:10px;padding:1px 8px;font-size:12px}
+/* v1.1.0: workflow chevrons, working-paper editor, mobile */
+.flow{display:flex;flex-wrap:wrap;gap:4px}
+.chev{background:#eef1f7;color:var(--navy);padding:6px 10px;font-size:12px;border-radius:4px;position:relative;flex:1 1 18%;min-width:150px}
+.chev.ok{background:#2a8a4a;color:#fff}.chev.cur{background:var(--navy);color:#fff}.chev.wait{background:#e08a00;color:#fff}.chev.bad{background:#b00020;color:#fff}
+.chevbtns{margin-top:4px;display:flex;gap:3px;flex-wrap:wrap}
+.chevbtns button{font-size:11px;padding:2px 6px;background:#ffffffdd;color:var(--navy)}
+#wpeditor textarea,#wpeditor input{width:100%}
+#wpeditor label{display:block;font-size:12px;margin:6px 0}
+.kpi small{display:block;font-weight:400;font-size:11px}
+@media (max-width:760px){
+ .shell{flex-direction:column}
+ nav{width:100%;display:flex;flex-wrap:wrap;padding:6px}
+ nav h1{width:100%;margin:0 0 4px;font-size:16px}
+ nav a{padding:6px 8px;font-size:12px;flex:1 1 30%}
+ main{padding:10px}
+ .chev{flex:1 1 45%}
+ .kpis{grid-template-columns:repeat(2,1fr)}
+ .form{grid-template-columns:1fr}
+}

@@ -1,4 +1,4 @@
-# FINEXIS – Financial Audit & Advisory Intelligence Platform v1.0.0
+# FINEXIS – Financial Audit & Advisory Intelligence Platform v1.1.0
 
 Independent platform for **Mohamed Mostafa Financial Consulting**. It has no code, database or credentials in common with any other project.
 All shipped data is fictional and labelled **DEMONSTRATION DATA – FICTIONAL**.
@@ -6,7 +6,8 @@ All shipped data is fictional and labelled **DEMONSTRATION DATA – FICTIONAL**.
 **Read `docs/IMPLEMENTATION_STATUS.md` first.** It lists what is built, what is partial and what is not done. Test results are in `docs/TEST_REPORT.md`.
 
 ## What it does
-- 16 navigation sections, Arabic (RTL, default) and English (LTR), currencies SAR / EGP / USD / EUR / AED / GBP.
+- v1.1.0: client master with search and archive, 11 engagement service categories with auto-numbering, 20-stage audit workflow with gates and segregation of duties, working papers with autosave, optimistic versioning and 2/3-level risk-based review, evidence review/links/Arabic OCR extraction with human verification, 5-method reproducible audit sampling, adjusting entries with misstatement schedules, cash-flow/equity/notes statements, manual trial-balance column mapping, FX engine with sourced dated rates, messages/notifications, practice dashboard, session management.
+- 21 navigation sections, Arabic (RTL, default) and English (LTR), currencies SAR / EGP / USD / EUR / AED / GBP.
 - 46 calculators across analysis, valuation, due diligence, feasibility, restructuring, cost, FP&A, IFRS, tax/Zakat, risk and audit. Each shows its formula and inputs.
 - Trial balance import with sheet/row traceability, validation, duplicate detection. Only approved datasets feed dashboards and reports.
 - 13 report types as PDF, DOCX, XLSX with firm branding. A report with no approved data says so and invents nothing.
@@ -14,7 +15,7 @@ All shipped data is fictional and labelled **DEMONSTRATION DATA – FICTIONAL**.
 - Rule-based AI assistant. It calls no LLM, cites its inputs and cannot post entries.
 
 ## Stack (and honest deviations)
-Python 3.10, Tornado API, SQLAlchemy 2, SQLite (tested) and PostgreSQL (DDL generated, **not tested live**), vanilla JS single-page frontend, headless Chrome for PDF.
+Python 3.10, Tornado API, SQLAlchemy 2, SQLite (tested) and PostgreSQL (tested live, see TEST_REPORT: the built-in backup is SQLite-only), vanilla JS single-page frontend, headless Chrome for PDF.
 It does not use FastAPI, React/Next.js, pytest or Playwright. See IMPLEMENTATION_STATUS.
 
 ## Quick start (demo)

@@ -16,3 +16,7 @@ JSON over HTTP. Auth: `POST /api/auth/login {email,password,otp?}` returns a bea
 | Portal | GET /api/portal/summary; POST /api/requests/{id}/respond; POST /api/requests/{id}/review |
 | Admin | GET /api/auditlog, GET /api/auditlog/verify, POST /api/backup, GET /api/health |
 The live list is `finexis/app.py` (`@route` decorators). Files are sent as base64 in JSON. There is no OpenAPI document.
+
+
+## v1.1.0 endpoints
+Clients: search/archive/restore/profile. Service categories. Engagements: category create, archive, stages/init, workflow. Stages: update, action (start/submit/approve/return). Comments and review notes, approvals. Working papers: CRUD with autosave (base_version, 409 on conflict), versions, action (submit/review/return/reject/reopen). Evidence: documents preview/review/links/versions/extract, fields verify. Datasets: preview, manual entry, account-maps, apply-maps. Statements: GET /api/statements, datasets/compare. Sampling: size, run, list, get, replay, evaluate. Findings status. Adjusting entries: create, list, action (submit/approve/reject/classify/post), misstatements. FX: rates, convert, calc. Messages, notifications, portal queries. Auth sessions list and revoke. GET /api/practice/dashboard (9 KPIs).
