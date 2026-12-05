@@ -1,11 +1,20 @@
 services:
   db:
     image: postgres:16
+    restart: unless-stopped
     environment: {POSTGRES_USER: finexis, POSTGRES_PASSWORD: "${DB_PASSWORD:?set DB_PASSWORD}", POSTGRES_DB: finexis}
     volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finexis -d finexis"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
   app:
     build: .
+    restart: unless-stopped
     env_file: .env
     ports: ["8080:8080"]
-    depends_on: [db]
-volumes: {pgdata: {}}
+    volumes: [appdata:/app/data]       # documents and backup archives; back this volume up too
+    depends_on:
+      db: {condition: service_healthy}
+volumes: {pgdata: {}, appdata: {}}

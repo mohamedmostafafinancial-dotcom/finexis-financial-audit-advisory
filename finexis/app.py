@@ -763,6 +763,16 @@ def login_attempts(h):
 def health(h):
     return {"status": "ok", "version": __version__, "env": h.app_ctx["settings"].env}
 
+@route("GET", "/api/health/ready")
+def health_ready(h):
+    """Readiness: the database answers and the schema is migrated. Used by the container healthcheck."""
+    from sqlalchemy import text
+    try:
+        h.db.execute(text("SELECT 1")); v = h.db.execute(text("SELECT max(version) FROM schema_migrations")).scalar()
+    except Exception:
+        raise HttpError(503, "database not ready")
+    return {"status": "ready", "version": __version__, "schema": v}
+
 import sys as _sys  # noqa: E402
 if __name__ == "__main__":   # running as `python -m finexis.app`: alias so practice imports this same module
     _sys.modules.setdefault("finexis.app", _sys.modules["__main__"])
