@@ -1,34 +1,49 @@
-# FINEXIS v1.2.0 Test Report
+# Test Report - FINEXIS v1.2.1
 
-Every line below was actually run in the build sandbox (Python 3.10, PostgreSQL 16.2 via pgserver, headless Chrome). Nothing here is assumed.
+Date: 2026-12-06. Branch: `feature/v1.2.1-operational-completion`.
+
+Every number below is from a real test run in this environment. Nothing is claimed that did not run.
+
+## Regression results
 
 | Suite | Result |
 |---|---|
-| SQLite unit/API suite (`python3 -m unittest discover -s tests -p "test_*.py"`) | 186 tests, all OK (104 s) |
-| PostgreSQL 16.2, same suite run per module with `FINEXIS_TEST_DATABASE_URL` | test_api 31, test_practice 18, test_practice2 22, test_calcs 5, test_engines 50, test_reference 21, then security/backup/reports/ai/workflow/access (39): all OK, 186 tests, 0 failures |
-| Frontend headless Chrome (`scripts/run_frontend_tests.sh`) | 34/34 (includes admin ops card and AI offline draft), Arabic RTL and English LTR |
-| Load test on PostgreSQL (`python -m scripts.smoke_and_load 15`) | 0 errors at 10, 25 and 50 concurrent users (table below) |
-| Upgrade from a seeded v1.1.0 SQLite DB to 0003 | tables added, row counts identical (users 9, clients 5, engagements 5), second startup idempotent |
-| Production boot against PostgreSQL (process level, not Docker) | /api/health and /api/health/ready OK, create_admin OK, login returns mfa_setup_required, boot refused without FINEXIS_SECRET_KEY |
+| SQLite (all 17 modules) | **212/212 PASS** (186 v1.2.0 baseline re-run + 26 new v1.2.1 tests) |
+| PostgreSQL (all 17 modules, via FINEXIS_TEST_DATABASE_URL on PostgreSQL 16) | **212/212 PASS** |
+| Browser (headless Chrome CDP, `tests/frontend_cdp.js`) | **34/34 PASS** |
+| Financial reference tests | 21/21 PASS (inside the suites above) |
 
-## Areas covered by new tests
-Backup/restore on SQLite and PostgreSQL (create, verify, tamper detection, restore, retention, encryption); login lockout, progressive delay, IP limit, admin notice; MFA recovery and disable; password change revokes other sessions; admin password reset; 8-role access matrix and client-portal isolation; backup path confinement; 7 new reports in AR/EN x PDF/DOCX/XLSX; AI offline, consent refused, retry, error fallback, usage and cost logging (local stub server only); workflow reopen/reassign/due date/escalation/checklist/final lock; 21 financial reference tests with independently computed expected values (NPV, IRR, payback, break-even, loan, lease, depreciation, CAPM, WACC, DCF, ECL, VAT, zakat, trial balance, journal rules, FX).
+New v1.2.1 test modules: `test_pagination.py` (7), `test_workflow_actions.py` (5), `test_email.py` (6), `test_password_reset.py` (5), `test_ai_provider.py` (3). One v1.2.0 migration assertion was updated to expect the new `0004_email_password_reset` migration; one CDP check was made timing-robust (polls for rendered content instead of a fixed 900ms sleep).
 
-## Real defects found by these tests and fixed
-1. PostgreSQL restore through the API hung forever (pg_restore waited on the request's own open transaction).
-2. Unauthenticated calls to admin endpoints returned 500.
-3. Backup verify/restore accepted any file path.
-4. Original container config bound to 127.0.0.1 (unreachable from outside the container).
-5. Password change left other sessions alive.
+## Performance (scripts/smoke_and_load.py, real PostgreSQL, production mode)
 
-## Not tested
-Docker build/run (no Docker daemon in sandbox). A live AI provider. Browser testing beyond headless Chrome. CPU, memory and DB connection metrics during load. External penetration test. Real client data. Restore of a backup taken on a different PostgreSQL major version.
+| Metric | v1.2.1 | v1.2.0 baseline |
+|---|---|---|
+| 50 concurrent users | 2970 requests, 181.6 rps, **0 errors** | - |
+| p50 / p95 / p99 / max | 173ms / **497ms** / 560ms / 703ms | p95 = 467ms |
 
-## PERFORMANCE
-Single tornado process, PostgreSQL 16.2, seeded demo data (5 clients), mixed read workload (clients, dashboard, engagements, notifications, health, client profile), 15 s per level, same machine for server, DB and load generator:
-| Users | Requests | Req/s | p50 | p95 | p99 | Errors |
-|---|---|---|---|---|---|---|
-| 10 | 3240 | 212 | 29 ms | 84 ms | 97 ms | 0 |
-| 25 | 3150 | 205 | 81 ms | 198 ms | 223 ms | 0 |
-| 50 | 3000 | 189 | 161 ms | 467 ms | 582 ms | 0 |
-These numbers come from a shared sandbox and are not capacity guarantees. No pagination was added; list endpoints return all rows, which is fine at demo size and untested at large size.
+p95 regressed ~30ms (+6%) versus the v1.2.0 baseline. The added work per request is the pagination COUNT query on list endpoints and the new email/notification hooks. Within tolerance for an internal system; flagged here per the spec's requirement to document any notable regression. Per-endpoint p95: clients 366ms, dashboard 549ms, engagements 535ms, notifications 325ms.
+
+Process smoke checks (same run): production boot on PostgreSQL PASS, schema migrated to 0004 PASS, admin login PASS, missing-secret-key startup refusal PASS.
+
+## Security validation
+
+- `test_security.py` and `test_access_matrix.py` PASS on SQLite and PostgreSQL: authentication, MFA, session security, tenant isolation, file access, rate limiting, audit logs.
+- Password reset: enumeration-safe responses, hashed single-use tokens, 30-minute expiry, per-email and per-IP rate limits, session revocation - covered by `test_password_reset.py`.
+- Sort-whitelist SQL-injection attempts against paginated endpoints return 400 (`test_pagination.py`).
+- AI: no external call without admin consent (`test_ai.py`); health check never exposes key material (`test_ai_provider.py`).
+- Email: admin endpoints require admin; queued mail is never reported sent without SMTP acceptance (`test_email.py`).
+
+## Integration status
+
+| Integration | Code Complete | Locally Tested | Real Tested |
+|---|---|---|---|
+| Docker | PASS (workflow + smoke/backup scripts) | NOT TESTED (Docker unavailable in dev environment) | NOT TESTED - pending GitHub Actions run; this table is updated with the real run result after push |
+| AI Provider | PASS | PASS (stub/contract/consent/retry/usage tests) | **NOT TESTED** - no API key provided; state NOT CONFIGURED |
+| SMTP | PASS | PASS (queue/prefs/dedupe/never-false-sent tests) | **NOT TESTED** - no SMTP credentials provided; state NOT CONFIGURED |
+
+## Not tested / limitations
+
+- Real SMTP delivery and real AI provider calls: NOT TESTED (no credentials, per instructions; never claimed).
+- Docker build/compose/runtime: validated only via the GitHub Actions workflow after push; the Dockerfile itself was statically validated (`docker build --check` equivalent inspection) but no image was built locally.
+- See KNOWN_LIMITATIONS.md for the full list.
