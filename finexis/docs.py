@@ -253,7 +253,7 @@ def dataset_fingerprint(rows):
 
 # ---------------------------------------------------------------- field extraction (suggestions only; a person verifies before use)
 AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬", "0123456789.,")
-NUM = r"-?\d{1,3}(?:[,]\d{3})*(?:\.\d+)?|-?\d+(?:\.\d+)?"
+NUM = r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?"
 
 def extract_fields(text):
     """Rule-based extraction for Arabic and English invoices and similar documents. Returns [{field, value, confidence, page}].
@@ -270,7 +270,7 @@ def extract_fields(text):
             add("date", m.group(1) or m.group(2), 75)
         for m in re.finditer(r"(?:grand\s*total|total\s*amount|amount\s*due|total|الإجمالي|الاجمالي|المجموع|المبلغ\s*الإجمالي)\s*(?:\(?(?:SAR|SR|ر\.?س)\)?)?\s*[:=]?\s*(" + NUM + ")", page, re.I):
             add("amount", m.group(1).replace(",", ""), 85)
-        for m in re.finditer(r"(?:vat|tax|ضريبة\s*القيمة\s*المضافة|الضريبة)\s*(?:amount|مبلغ)?\s*(?:\(?\d+%?\)?)?\s*[:=]?\s*(" + NUM + ")", page, re.I):
+        for m in re.finditer(r"(?:vat|tax|ضريبة\s*القيمة\s*المضافة|الضريبة)\s*(?:amount|مبلغ)?\s*(?:\(\d+%?\)|\d+%)?\s*[:=]?\s*(" + NUM + ")", page, re.I):
             add("tax_amount", m.group(1).replace(",", ""), 80)
         for m in re.finditer(r"\b(3\d{13}3)\b", page):
             lab = re.search(r"(vat|tax|ضريب|الرقم\s*الضريبي)", page[max(0, m.start() - 40):m.start()], re.I)
