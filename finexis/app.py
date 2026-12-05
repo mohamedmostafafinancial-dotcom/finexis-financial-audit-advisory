@@ -89,6 +89,11 @@ class Api(tornado.web.RequestHandler):
             sec.log(self.db, self.user.tenant_id, self.user.id, "access_denied", detail={"perm": perm, "path": self.request.path})
             raise HttpError(403, "not permitted")
         return self.user
+    def admin_only(self, msg="system admin only"):
+        if not self.user: raise HttpError(401, "authentication required")
+        if self.user.role != "system_admin":
+            sec.log(self.db, self.user.tenant_id, self.user.id, "access_denied", detail={"perm": "system_admin", "path": self.request.path})
+            raise HttpError(403, msg)
     def audit(self, action, et=None, eid=None, detail=None):
         sec.log(self.db, self.user.tenant_id, self.user.id, action, et, eid, detail)
     def q(self, M):
@@ -226,7 +231,7 @@ def mfa_disable(h):
     if not h.user: raise HttpError(401, "authentication required")
     b = h.body(); target = h.user
     if b.get("user_id") and b["user_id"] != h.user.id:
-        if h.user.role != "system_admin": raise HttpError(403, "only a system admin can disable MFA for another user")
+        h.admin_only("only a system admin can disable MFA for another user")
         target = h.db.query(User).filter_by(id=b["user_id"], tenant_id=h.user.tenant_id).first()
         if not target: raise HttpError(404, "user not found")
     elif not sec.verify_password(b.get("password", ""), h.user.password_hash):
@@ -729,7 +734,7 @@ def backup_verify(h):
 
 @route("POST", "/api/backups/restore")
 def backup_restore(h):
-    if h.user.role != "system_admin": raise HttpError(403, "only a system admin can restore: a restore replaces current data")
+    h.admin_only("only a system admin can restore: a restore replaces current data")
     from .backup import restore_backup
     p = h.body().get("path")
     if not p or not os.path.isfile(p): raise HttpError(404, "backup file not found")
@@ -738,12 +743,12 @@ def backup_restore(h):
 
 @route("GET", "/api/admin/security-settings")
 def sec_settings_get(h):
-    if h.user.role != "system_admin": raise HttpError(403, "system admin only")
+    h.admin_only("system admin only")
     return loginsec.current_limits(h.db)
 
 @route("PUT", "/api/admin/security-settings")
 def sec_settings_put(h):
-    if h.user.role != "system_admin": raise HttpError(403, "system admin only")
+    h.admin_only("system admin only")
     b = h.body().get("limits", {})
     try:
         loginsec.set_limits(h.db, b, h.user.id)
@@ -754,7 +759,7 @@ def sec_settings_put(h):
 
 @route("GET", "/api/admin/login-attempts")
 def login_attempts(h):
-    if h.user.role != "system_admin": raise HttpError(403, "system admin only")
+    h.admin_only("system admin only")
     from .db import LoginAttempt
     q = h.db.query(LoginAttempt).order_by(LoginAttempt.id.desc()).limit(int(h.get_argument("limit", "100")))
     return [{"ts": a.ts, "email": a.email, "ip": a.ip, "success": a.success} for a in q.all()]
