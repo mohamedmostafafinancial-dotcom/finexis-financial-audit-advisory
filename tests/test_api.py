@@ -298,8 +298,8 @@ class TestReports(Base):
         return m, d
     def file(self, t, d, fmt):
         r = self.api("GET", f"/api/deliverables/{d['id']}/file/{fmt}", t, raw=True); self.assertEqual(r.code, 200); return r.body
-    def test_all_13_kinds_generate_xlsx_docx(self):
-        m = self.login("consultant"); kinds = [k["kind"] for k in self.api("GET", "/api/report-kinds", m)[1]]; self.assertEqual(len(kinds), 13)
+    def test_all_20_kinds_generate_xlsx_docx(self):
+        m = self.login("consultant"); kinds = [k["kind"] for k in self.api("GET", "/api/report-kinds", m)[1]]; self.assertEqual(len(kinds), 20)
         for k in kinds:
             for lang in ("en", "ar"):
                 cid = self.cid(m, "Alfa"); c, d = self.api("POST", "/api/reports", m, {"client_id": cid, "kind": k, "lang": lang, "formats": ["docx", "xlsx"]}); self.assertEqual(c, 200, (k, d))
