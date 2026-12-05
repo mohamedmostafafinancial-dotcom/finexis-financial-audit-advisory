@@ -27,3 +27,6 @@ This file is the honest scope statement. "Done" means built and exercised by a t
 - Report visuals: only one Arabic PDF and the DOCX/XLSX structure were checked. The other 12 kinds were generated and parsed in tests but not all viewed.
 - Dashboard drill-down goes from KPI tiles to sections; chart bars show tooltips but do not drill.
 - Mobile layout was not tested.
+
+## v1.1.0 status (branch, not released)
+Done and tested (API): P0 practice management, P1 engines. Not done: frontend rebuild, new report kinds, AI drafts, rate limiting, P2/P3 extras. Details: MISSING_FEATURES.md.

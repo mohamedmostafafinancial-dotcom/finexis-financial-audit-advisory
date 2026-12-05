@@ -23,7 +23,14 @@ class Base(AsyncHTTPTestCase):
         self.tmp = tempfile.mkdtemp(); os.environ["FINEXIS_REQUIRE_MFA_ROLES"] = ""; os.environ["FINEXIS_ENV"] = "test"
         self.settings = Settings.__new__(Settings); Settings.__init__(self.settings)
         self.settings.env = "test"; self.settings.data_dir = self.tmp; self.settings.doc_dir = os.path.join(self.tmp, "documents_test")
-        self.settings.database_url = f"sqlite:///{self.tmp}/t.db"; self.settings.secret_key = "unit-test-secret-key"
+        self.settings.database_url = f"sqlite:///{self.tmp}/t.db"
+        if os.environ.get("FINEXIS_TEST_DATABASE_URL"):   # run the suite against PostgreSQL: schema is reset per test
+            import sqlalchemy as _sa
+            self.settings.database_url = os.environ["FINEXIS_TEST_DATABASE_URL"]
+            _e = _sa.create_engine(self.settings.database_url)
+            with _e.begin() as _c: _c.execute(_sa.text("DROP SCHEMA public CASCADE")); _c.execute(_sa.text("CREATE SCHEMA public"))
+            _e.dispose()
+        self.settings.secret_key = "unit-test-secret-key"
         app = make_app(self.settings); self.ctx = app.ctx
         info = seed(self.ctx["Session"], self.settings, PW); self.users = info["users"]
         return app

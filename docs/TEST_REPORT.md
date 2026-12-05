@@ -16,3 +16,8 @@ Bugs found by these tests and fixed before release: f-string syntax in the test 
 Visual inspection (screenshots in `docs/screenshots/`): login, dashboard AR and EN, valuation form AR, risk heatmap EN, Arabic PDF cover and statements pages. Arabic text, RTL layout and numbers displayed correctly. The Arabic cover is a navy block inside a white page, not full bleed.
 
 Not covered: PostgreSQL, Docker, other 12 report kinds visually, Arabic OCR, mobile layout, load, penetration testing. `test_api` includes one expected `BadZipFile` log line from the deliberate garbage-xlsx import test, which must return an error and does.
+
+## v1.1.0 branch results (real runs, Dec 2026)
+- SQLite: `python3 -m unittest discover -s tests` -> 126 tests, OK (baseline v1.0.0 was 86; tests/test_api.py garbage-.xlsx case now expects 400 instead of 500).
+- PostgreSQL 14 (pgserver, schema reset per test, `FINEXIS_TEST_DATABASE_URL`): 126 tests, 124 pass, 2 errors. Both are test_backup_* : built-in backup supports SQLite only (use pg_dump). Not a data defect, but unresolved for PostgreSQL.
+- Not run: Docker build (Docker unavailable), frontend CDP test for the new UI (UI not rebuilt), load/concurrency tests, production deployment tests.
