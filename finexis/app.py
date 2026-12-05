@@ -588,6 +588,36 @@ def ai_run(h):
         sets.append((ds, h.db.query(DatasetLine).filter_by(dataset_id=ds.id, tenant_id=ds.tenant_id).all()))
     out = ai.analyze(b.get("kind", "explain_statements"), sets); h.audit("ai_analysis", "client", c.id, {"kind": out["kind"], "findings": len(out["findings"])}); return out
 
+@route("GET", "/api/ai/status")
+def ai_status(h):
+    h.need("ai.use")
+    from . import ai_provider
+    return ai_provider.status(h.db, h.app_ctx["settings"])
+
+@route("GET", "/api/ai/draft-kinds")
+def ai_draft_kinds(h):
+    h.need("ai.use"); return ai.DRAFT_KINDS
+
+@route("POST", "/api/ai/draft")
+def ai_draft(h):
+    h.need("ai.use"); b = h.body(); c = h.client_ok(b.get("client_id"))
+    kind = b.get("kind")
+    if kind not in ai.DRAFT_KINDS: raise HttpError(400, f"kind must be one of {ai.DRAFT_KINDS}")
+    sets = []
+    for ds in h.q(Dataset).filter(Dataset.client_id == c.id, Dataset.status == "approved").all():
+        sets.append((ds, h.db.query(DatasetLine).filter_by(dataset_id=ds.id, tenant_id=ds.tenant_id).all()))
+    from . import ai_provider
+    # context text: approved figures only, each line traceable to its dataset
+    lines = []
+    for ds, ll in sets:
+        lines.append(f"Dataset {ds.id} ({ds.period_label}, status {ds.status}):")
+        for l in ll[:200]:
+            lines.append(f"  account {l.code or '-'} {l.name}: debit {l.debit} credit {l.credit} category {l.category}")
+    ctx = "\n".join(lines)[:30000] or "No approved data available."
+    out = ai_provider.draft(h.db, h.app_ctx["settings"], h.user, kind, ctx, lambda: ai.draft_fallback(kind, sets))
+    h.audit("ai_draft", "client", c.id, {"kind": kind, "ai_status": out.get("ai_status")})
+    return out
+
 @route("GET", "/api/ai/kinds")
 def ai_kinds(h):
     h.need("ai.use"); return ai.KINDS

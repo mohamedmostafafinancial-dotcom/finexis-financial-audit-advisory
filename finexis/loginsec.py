@@ -13,6 +13,7 @@ DEFAULTS = {
     "login.ip_max_attempts": "30",      # failed attempts per IP inside the window
     "login.ip_window_minutes": "60",
     "login.ip_block_minutes": "30",
+    "ai.external_consent": "0",        # 1 = approved data may be sent to the configured AI provider
 }
 
 def get_limit(db, key):

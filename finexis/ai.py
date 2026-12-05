@@ -8,6 +8,49 @@ from .engines.money import D, q2, safe_div
 
 KINDS = ["explain_statements", "variance", "risk_identification", "unusual_items", "liquidity_alerts", "cost_optimisation", "cash_flow", "management_report_draft"]
 
+# v1.2.0: the 12 supported AI draft types, each mapped to a deterministic rule-based fallback used when the
+# AI provider is offline or external sharing is disabled. Fallback content is always labelled rule-based.
+DRAFT_KINDS = ["audit_findings_draft", "management_letter", "financial_statement_analysis", "audit_completion_memo",
+               "due_diligence_summary", "quality_of_earnings", "financial_risk_assessment", "cash_flow_analysis",
+               "working_capital_analysis", "ifrs_compliance_observations", "tax_zakat_observations", "internal_control_recommendations"]
+_DRAFT_SOURCES = {
+    "audit_findings_draft": ["risk_identification", "unusual_items"],
+    "management_letter": ["management_report_draft"],
+    "financial_statement_analysis": ["explain_statements"],
+    "audit_completion_memo": ["management_report_draft", "variance"],
+    "due_diligence_summary": ["explain_statements", "risk_identification"],
+    "quality_of_earnings": ["variance", "unusual_items"],
+    "financial_risk_assessment": ["risk_identification", "liquidity_alerts"],
+    "cash_flow_analysis": ["cash_flow"],
+    "working_capital_analysis": ["liquidity_alerts"],
+    "ifrs_compliance_observations": [],
+    "tax_zakat_observations": [],
+    "internal_control_recommendations": ["risk_identification"],
+}
+
+def draft_fallback(kind, datasets, extra=None):
+    """Deterministic draft for one of DRAFT_KINDS, built only from approved data and system records."""
+    if kind not in DRAFT_KINDS:
+        raise ValueError(f"kind must be one of {DRAFT_KINDS}")
+    findings, missing = [], []
+    for src in _DRAFT_SOURCES[kind]:
+        out = analyze(src, datasets)
+        findings += out["findings"]; missing += out["missing_information"]
+    if kind == "ifrs_compliance_observations":
+        from .engines import ifrs
+        missing.append("Observations are checklist prompts, not conclusions: each item needs evidence before it becomes a finding.")
+        checklist = [{"standard": s["code"], "items": s["disclosure_checklist"][:3]} for s in list(ifrs.CATALOG.values())[:6]]
+        return {"kind": kind, "method": "rule-based", "status": "DRAFT - requires human review and approval before any use",
+                "can_post_entries": False, "findings": [], "checklist_prompts": checklist, "missing_information": missing}
+    if kind == "tax_zakat_observations":
+        from .engines import tax
+        return {"kind": kind, "method": "rule-based", "status": "DRAFT - requires human review and approval before any use",
+                "can_post_entries": False, "findings": [], "compliance_checklist": tax.COMPLIANCE_CHECKLIST,
+                "rate_verification": tax.RATES_VERIFICATION,
+                "missing_information": ["Saved tax calculations per engagement are needed for numeric observations."] + missing}
+    return {"kind": kind, "method": "rule-based", "status": "DRAFT - requires human review and approval before any use",
+            "can_post_entries": False, "findings": findings, "missing_information": sorted(set(missing))}
+
 def _periods(db_datasets):
     out = []
     for ds, lines in db_datasets:
