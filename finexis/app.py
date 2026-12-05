@@ -1,13 +1,13 @@
 """FINEXIS HTTP application (Tornado). A small regex router dispatches JSON endpoints under /api."""
-import base64, hashlib, json, os, re, shutil, subprocess, sys, time
+import base64, hashlib, json, os, re, secrets, shutil, subprocess, sys, time
 from datetime import timedelta, date
 from decimal import Decimal
 import tornado.ioloop, tornado.web
 from sqlalchemy import func
-from . import __version__, calcs, ai, reports, security as sec, docs, loginsec
+from . import __version__, calcs, ai, reports, security as sec, docs, loginsec, pagination
 from .config import Settings
 from .db import (Base, make_engine, make_sessionmaker, now, uid, Tenant, User, Client, Engagement, Dataset, DatasetLine, Document, Workpaper, Finding,
-                 ModelRun, Risk, Control, InfoRequest, Deliverable, AuditLog, AccountMap, MfaRecoveryCode, Session as DbSession)
+                 ModelRun, Risk, Control, InfoRequest, Deliverable, AuditLog, AccountMap, MfaRecoveryCode, PasswordResetToken, Session as DbSession)
 from .engines import accounting as ac, fsa, audit as audit_eng, risk as risk_eng, ifrs, tax
 from .engines.money import D, q2
 
@@ -266,6 +266,80 @@ def admin_reset_pw(h, i):
     cleared = h.db.query(LoginAttempt).filter(LoginAttempt.email == u.email.lower(), LoginAttempt.success == False).delete(); h.db.commit()  # noqa: E712
     h.audit("password_reset_by_admin", "user", u.id, {"sessions_revoked": n, "failed_attempts_cleared": cleared}); return {"ok": True, "sessions_revoked": n}
 
+# ---------------------------------------------------------------- self-service password reset (v1.2.1)
+RESET_WINDOW_MIN = 60
+RESET_MAX_PER_EMAIL = 3
+RESET_MAX_PER_IP = 10
+RESET_TOKEN_MIN = 30
+
+def _reset_counts(db, email, ip):
+    cutoff = (now() - timedelta(minutes=RESET_WINDOW_MIN)).isoformat()
+    q = db.query(PasswordResetToken).join(User, User.id == PasswordResetToken.user_id).filter(PasswordResetToken.created_at >= cutoff)
+    return q.filter(User.email == email).count(), db.query(PasswordResetToken).filter(PasswordResetToken.created_at >= cutoff, PasswordResetToken.ip == ip).count()
+
+@route("POST", "/api/auth/password/forgot")
+def pw_forgot(h):
+    """Request a reset link. The response is always generic: it never reveals whether the account exists."""
+    b = h.body(); db = h.db
+    email = (b.get("email") or "").lower().strip()
+    ip = _client_ip(h)
+    generic = {"ok": True, "message": "If this email has an active account, a password reset link has been sent. The link works once and expires in 30 minutes."}
+    if not email or "@" not in email:
+        return generic
+    if loginsec.ip_blocked(db, ip):
+        raise HttpError(429, "too many attempts from this network: try again later")
+    u = db.query(User).filter_by(email=email).first()
+    if not u or not u.active:
+        loginsec.record(db, email, ip, False)   # unknown accounts still count toward IP throttling
+        return generic
+    per_email, per_ip = _reset_counts(db, email, ip)
+    if per_email >= RESET_MAX_PER_EMAIL or per_ip >= RESET_MAX_PER_IP:
+        loginsec.record(db, email, ip, False)
+        raise HttpError(429, "too many reset requests: try again later")
+    db.query(PasswordResetToken).filter_by(user_id=u.id, used=False).update({"used": True, "used_at": now().isoformat()})   # one active token per user
+    token = secrets.token_urlsafe(32)
+    t = PasswordResetToken(id=uid(), user_id=u.id, token_hash=hashlib.sha256(token.encode()).hexdigest(),
+                           created_at=now().isoformat(), expires_at=(now() + timedelta(minutes=RESET_TOKEN_MIN)).isoformat(), ip=ip)
+    db.add(t); db.commit()
+    loginsec.record(db, email, ip, True, u.tenant_id)
+    sec.log(db, u.tenant_id, u.id, "password_reset_requested", detail={"ip": ip})
+    base = b.get("base_url") or (("https" if h.request.protocol == "https" else h.request.protocol) + "://" + h.request.host)
+    from . import emailer
+    emailer.notify(h, "password_reset", user_id=u.id, to_email=u.email, to_name=u.name,
+                   context={"Link": base + "/#reset=" + token, "Expires": "30 minutes / 30 دقيقة",
+                            "Note": "If you did not request this, ignore this email. / إن لم تطلب الاستعادة، تجاهل هذه الرسالة."},
+                   dedupe_key=t.id)
+    return generic
+
+@route("POST", "/api/auth/password/reset")
+def pw_reset(h):
+    """Set a new password with a valid single-use token; revokes every existing session."""
+    b = h.body(); db = h.db
+    ip = _client_ip(h)
+    if loginsec.ip_blocked(db, ip):
+        raise HttpError(429, "too many attempts from this network: try again later")
+    token = (b.get("token") or "").strip()
+    bad = HttpError(400, "the reset link is invalid or has expired: request a new one")
+    if not token:
+        raise bad
+    t = db.query(PasswordResetToken).filter_by(token_hash=hashlib.sha256(token.encode()).hexdigest()).first()
+    if not t or t.used or (t.expires_at or "") < now().isoformat():
+        loginsec.record(db, "password-reset", ip, False)
+        raise bad
+    u = db.get(User, t.user_id)
+    if not u or not u.active:
+        raise bad
+    try:
+        sec.check_password_policy(b.get("new_password", ""))
+    except ValueError as e:
+        raise HttpError(400, str(e))
+    u.password_hash = sec.hash_password(b["new_password"]); u.failed_logins = 0; u.locked_until = None
+    t.used = True; t.used_at = now().isoformat()
+    n = db.query(DbSession).filter(DbSession.user_id == u.id).delete()
+    db.commit()
+    sec.log(db, u.tenant_id, u.id, "password_reset_completed", detail={"sessions_revoked": n, "ip": ip})
+    return {"ok": True, "sessions_revoked": n}
+
 # ---------------------------------------------------------------- users
 @route("GET", "/api/users")
 def users(h):
@@ -281,7 +355,11 @@ def users_new(h):
     sec.check_password_policy(b.get("password", ""))
     if h.db.query(User).filter_by(email=b["email"].lower()).first(): raise HttpError(409, "email already exists")
     u = User(tenant_id=h.user.tenant_id, email=b["email"].lower(), name=b["name"], role=b["role"], client_id=b.get("client_id"), password_hash=sec.hash_password(b["password"]))
-    h.db.add(u); h.db.commit(); h.audit("user_created", "user", u.id, {"role": u.role}); return row(u)
+    h.db.add(u); h.db.commit(); h.audit("user_created", "user", u.id, {"role": u.role})
+    from . import emailer
+    emailer.notify(h, "account_created", user_id=u.id, to_email=u.email, to_name=u.name,
+                   context={"Role": u.role, "Note": "Sign in and set up MFA. / سجّل الدخول وفعّل التحقق بخطوتين."}, dedupe_key="account_created:" + u.id)
+    return row(u)
 
 # ---------------------------------------------------------------- generic CRUD
 ENT = {
@@ -312,6 +390,11 @@ def ent_list(h, name):
     for k in ("client_id", "engagement_id"):
         v = h.get_argument(k, None)
         if v and hasattr(M, k): q = q.filter(getattr(M, k) == v)
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, *[getattr(M, c, None) for c in ("title", "ref", "name", "account", "description")])
+        if sf is not None: q = q.filter(sf)
+        sortable = {c: getattr(M, c) for c in ("created_at", "title", "status", "ref", "name") if hasattr(M, c)}
+        return pagination.apply(h, q, sortable, default_sort=M.created_at, serializer=row)
     return [row(o) for o in q.order_by(M.created_at.desc()).all()]
 
 @route("POST", r"/api/(clients|engagements|risks|controls|findings|requests)")
@@ -321,7 +404,18 @@ def ent_new(h, name):
     _validate_ent(h, name, d)
     o = M(tenant_id=h.user.tenant_id, **d)
     if name == "requests": o.created_by = h.user.id
-    h.db.add(o); h.db.commit(); h.audit(f"{name}_created", name, o.id); return row(o)
+    h.db.add(o); h.db.commit(); h.audit(f"{name}_created", name, o.id)
+    if name == "requests":
+        from . import emailer
+        for cu in h.db.query(User).filter_by(tenant_id=h.user.tenant_id, client_id=o.client_id, role="client_user", active=True).all():
+            emailer.notify(h, "document_requested", user_id=cu.id, to_email=cu.email, to_name=cu.name,
+                           context={"Request": o.title, "Due": o.due_date}, dedupe_key="doc_req:" + o.id + ":" + cu.id)
+    if name == "clients":
+        mgr = h.db.query(User).filter_by(tenant_id=h.user.tenant_id, role="managing_partner", active=True).first()
+        if mgr:
+            from . import emailer
+            emailer.notify(h, "engagement_created", user_id=mgr.id, context={"Client": o.name_en, "Event": "client account created"}, dedupe_key="client_new:" + o.id)
+    return row(o)
 
 @route("PUT", r"/api/(clients|engagements|risks|controls|findings)/([0-9a-f]+)")
 def ent_put(h, name, i):
@@ -388,6 +482,15 @@ def doc_upload(h):
     data = base64.b64decode(b["content_b64"])
     if b.get("engagement_id"): h.get_or_404(Engagement, b["engagement_id"])
     d, dup = _save_file(h, cid, b.get("engagement_id"), b["filename"], data, by_client=h.user.role == "client_user", request_id=b.get("request_id"), version_of=b.get("version_of"), doc_class=b.get("doc_class"))
+    from . import emailer
+    ctx = {"Document": d.filename, "Client": h.client_ok(cid).name_en}
+    if d.by_client:
+        e = h.db.get(Engagement, d.engagement_id) if d.engagement_id else None
+        for uid_ in {(e.manager_id if e else None), (e.partner_id if e else None), d.request_id and None} - {None}:
+            emailer.notify(h, "document_uploaded", user_id=uid_, context={**ctx, "Uploaded by": "client portal"}, dedupe_key="doc_up:" + d.id + ":" + uid_)
+    else:
+        for cu in h.db.query(User).filter_by(tenant_id=h.user.tenant_id, client_id=cid, role="client_user", active=True).all():
+            emailer.notify(h, "document_uploaded", user_id=cu.id, to_email=cu.email, to_name=cu.name, context=ctx, dedupe_key="doc_up:" + d.id + ":" + cu.id)
     return {**row(d), "extracted_text": (d.extracted_text or "")[:500], "duplicate_of": dup.id if dup else None}
 
 @route("GET", "/api/documents")
@@ -398,7 +501,15 @@ def doc_list(h):
     q = h.q(Document)
     if h.get_argument("client_id", None): q = q.filter(Document.client_id == h.get_argument("client_id"))
     if h.get_argument("engagement_id", None) and h.user.role != "client_user": q = q.filter(Document.engagement_id == h.get_argument("engagement_id"))
-    return [{k: v for k, v in row(d).items() if k != "extracted_text"} for d in q.order_by(Document.created_at.desc()).all()]
+    for k in ("doc_class", "review_status"):
+        if h.get_argument(k, None): q = q.filter(getattr(Document, k) == h.get_argument(k))
+    ser = lambda d: {k: v for k, v in row(d).items() if k != "extracted_text"}
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, Document.filename)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"created_at": Document.created_at, "filename": Document.filename, "size": Document.size, "review_status": Document.review_status, "doc_class": Document.doc_class},
+                                default_sort=Document.created_at, serializer=ser)
+    return [ser(d) for d in q.order_by(Document.created_at.desc()).all()]
 
 @route("GET", "/api/documents/([0-9a-f]+)/download")
 def doc_dl(h, i):
@@ -436,7 +547,25 @@ def ds_list(h):
     h.need("datasets.read"); q = h.q(Dataset)
     if h.get_argument("client_id", None): q = q.filter(Dataset.client_id == h.get_argument("client_id"))
     if h.get_argument("status", None): q = q.filter(Dataset.status == h.get_argument("status"))
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, Dataset.period_label, Dataset.kind)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"period_end": Dataset.period_end, "created_at": Dataset.created_at, "status": Dataset.status, "period_label": Dataset.period_label},
+                                default_sort=Dataset.period_end, serializer=row)
     return [row(d) for d in q.order_by(Dataset.period_end).all()]
+
+@route("GET", r"/api/datasets/([0-9a-f]+)/lines")
+def ds_lines_paged(h, i):
+    """Trial balance lines, database-paginated (sorting, filtering by category, search by code/name)."""
+    h.need("datasets.read"); ds = h.get_or_404(Dataset, i)
+    q = h.db.query(DatasetLine).filter_by(dataset_id=i, tenant_id=ds.tenant_id)
+    if h.get_argument("category", None): q = q.filter(DatasetLine.category == h.get_argument("category"))
+    if not pagination.wanted(h):
+        return [row(l) for l in q.order_by(DatasetLine.code, DatasetLine.name).all()]
+    sf = pagination.search_filter(h, DatasetLine.code, DatasetLine.name)
+    if sf is not None: q = q.filter(sf)
+    return pagination.apply(h, q, {"code": DatasetLine.code, "name": DatasetLine.name, "category": DatasetLine.category, "debit": DatasetLine.debit, "credit": DatasetLine.credit},
+                            default_sort=DatasetLine.code, serializer=row)
 
 @route("GET", "/api/datasets/([0-9a-f]+)")
 def ds_get(h, i):
@@ -679,13 +808,24 @@ def dl_list(h):
     q = h.q(Deliverable)
     if h.user.role == "client_user": q = q.filter(Deliverable.status == "approved")
     if h.get_argument("client_id", None): q = q.filter(Deliverable.client_id == h.get_argument("client_id"))
+    if h.get_argument("status", None): q = q.filter(Deliverable.status == h.get_argument("status"))
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, Deliverable.title, Deliverable.report_kind)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"created_at": Deliverable.created_at, "title": Deliverable.title, "status": Deliverable.status, "report_kind": Deliverable.report_kind},
+                                default_sort=Deliverable.created_at, serializer=row)
     return [row(d) for d in q.order_by(Deliverable.created_at.desc()).all()]
 
 @route("POST", "/api/deliverables/([0-9a-f]+)/approve")
 def dl_approve(h, i):
     h.need("reports.approve"); d = h.get_or_404(Deliverable, i)
     if d.created_by == h.user.id: raise HttpError(409, "four-eyes rule: the preparer cannot approve their own deliverable")
-    d.status, d.approved_by = "approved", h.user.id; h.db.commit(); h.audit("deliverable_approved", "deliverable", d.id); return row(d)
+    d.status, d.approved_by = "approved", h.user.id; h.db.commit(); h.audit("deliverable_approved", "deliverable", d.id)
+    from . import emailer
+    for cu in h.db.query(User).filter_by(tenant_id=h.user.tenant_id, client_id=d.client_id, role="client_user", active=True).all():
+        emailer.notify(h, "report_published", user_id=cu.id, to_email=cu.email, to_name=cu.name,
+                       context={"Report": d.title, "Kind": d.report_kind}, dedupe_key="report_pub:" + d.id + ":" + cu.id)
+    return row(d)
 
 @route("GET", r"/api/deliverables/([0-9a-f]+)/file/(pdf|docx|xlsx)")
 def dl_file(h, i, fmt_):
@@ -725,7 +865,13 @@ def req_review(h, i):
 @route("GET", "/api/auditlog")
 def alog(h):
     h.need("auditlog.read")
-    return [row(r) for r in h.db.query(AuditLog).filter_by(tenant_id=h.user.tenant_id).order_by(AuditLog.id.desc()).limit(int(h.get_argument("limit", "200"))).all()]
+    q = h.db.query(AuditLog).filter_by(tenant_id=h.user.tenant_id)
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, AuditLog.action, AuditLog.entity_type, AuditLog.entity_id)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"ts": AuditLog.ts, "id": AuditLog.id, "action": AuditLog.action, "entity_type": AuditLog.entity_type},
+                                default_sort=AuditLog.id, serializer=row)
+    return [row(r) for r in q.order_by(AuditLog.id.desc()).limit(int(h.get_argument("limit", "200"))).all()]
 
 @route("GET", "/api/auditlog/verify")
 def alog_v(h):
@@ -787,8 +933,83 @@ def sec_settings_put(h):
 def login_attempts(h):
     h.admin_only("system admin only")
     from .db import LoginAttempt
-    q = h.db.query(LoginAttempt).order_by(LoginAttempt.id.desc()).limit(int(h.get_argument("limit", "100")))
-    return [{"ts": a.ts, "email": a.email, "ip": a.ip, "success": a.success} for a in q.all()]
+    q = h.db.query(LoginAttempt)
+    ser = lambda a: {"ts": a.ts, "email": a.email, "ip": a.ip, "success": a.success}
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, LoginAttempt.email, LoginAttempt.ip)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"ts": LoginAttempt.ts, "id": LoginAttempt.id, "email": LoginAttempt.email},
+                                default_sort=LoginAttempt.id, serializer=ser)
+    return [ser(a) for a in q.order_by(LoginAttempt.id.desc()).limit(int(h.get_argument("limit", "100"))).all()]
+
+@route("GET", "/api/admin/email/status")
+def email_status(h):
+    h.admin_only("system admin only")
+    from . import emailer
+    return emailer.status(h.db, h.app_ctx["settings"])
+
+@route("POST", "/api/admin/email/test")
+def email_test(h):
+    """Send a real test email. Only works when SMTP is configured; 409 otherwise (a queue stub is never reported as sent)."""
+    h.admin_only("system admin only")
+    from . import emailer
+    if not emailer.smtp_configured(h.app_ctx["settings"]):
+        raise HttpError(409, "SMTP is not configured: set SMTP_HOST/SMTP_USERNAME/SMTP_PASSWORD/SMTP_FROM_EMAIL environment variables")
+    to = (h.body().get("to") or h.user.email or "").strip()
+    if "@" not in to:
+        raise HttpError(400, "a valid recipient address is required")
+    row = emailer.queue_mail(h.db, h.user.tenant_id, "security_alert", to, h.user.name, h.user.id,
+                             {"Message": "FINEXIS SMTP test message", "By": h.user.email}, locale="en")
+    res = emailer.process_queue(h.db, h.app_ctx["settings"], limit=5)
+    return {"queued": bool(row), "result": res, "status": (row.status if row else None)}
+
+@route("POST", "/api/admin/email/process")
+def email_process(h):
+    h.admin_only("system admin only")
+    from . import emailer
+    return emailer.process_queue(h.db, h.app_ctx["settings"], limit=100)
+
+@route("GET", "/api/admin/email/queue")
+def email_queue_list(h):
+    h.admin_only("system admin only")
+    from .db import EmailQueue
+    q = h.db.query(EmailQueue)
+    if h.get_argument("status", None): q = q.filter(EmailQueue.status == h.get_argument("status"))
+    ser = lambda r: {k: v for k, v in row(r).items() if k not in ("body_html", "body_text")}
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, EmailQueue.to_email, EmailQueue.event, EmailQueue.subject)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"created_at": EmailQueue.created_at, "status": EmailQueue.status, "to_email": EmailQueue.to_email, "event": EmailQueue.event},
+                                default_sort=EmailQueue.created_at, serializer=ser)
+    return [ser(r) for r in q.order_by(EmailQueue.created_at.desc()).limit(100).all()]
+
+@route("GET", "/api/notifications/preferences")
+def notif_prefs_get(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    from .db import NotificationPreference
+    from . import emailer
+    p = h.db.get(NotificationPreference, h.user.id)
+    return {"user_id": h.user.id, "email_enabled": (p.email_enabled if p else True),
+            "events": (p.events if p and p.events else list(emailer.EVENTS)), "locale": (p.locale if p else h.user.lang)}
+
+@route("PUT", "/api/notifications/preferences")
+def notif_prefs_put(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    from .db import NotificationPreference
+    from . import emailer
+    b = h.body(); p = h.db.get(NotificationPreference, h.user.id)
+    if not p:
+        p = NotificationPreference(user_id=h.user.id, tenant_id=h.user.tenant_id); h.db.add(p)
+    if "email_enabled" in b: p.email_enabled = bool(b["email_enabled"])
+    if "events" in b:
+        ev = [e for e in b["events"] if e in emailer.EVENTS]
+        if len(ev) != len(b["events"]): raise HttpError(400, f"events must be a subset of {emailer.EVENTS}")
+        p.events = ev
+    if "locale" in b:
+        if b["locale"] not in ("ar", "en"): raise HttpError(400, "locale must be ar or en")
+        p.locale = b["locale"]
+    p.updated_at = now().isoformat(); h.db.commit(); h.audit("notification_preferences_updated", "user", h.user.id)
+    return {"user_id": h.user.id, "email_enabled": p.email_enabled, "events": p.events or list(emailer.EVENTS), "locale": p.locale}
 
 @route("GET", "/api/health")
 def health(h):

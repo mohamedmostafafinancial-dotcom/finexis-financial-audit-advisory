@@ -4,9 +4,9 @@ import base64, os, re
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from .app import route, HttpError, row, enc, ROUTES
-from . import security as sec, docs
+from . import security as sec, docs, pagination
 from .db import (now, uid, User, Client, Engagement, EngagementStage, WorkingPaper, WorkingPaperVersion, Comment, ApprovalEvent, EvidenceLink, ExtractedField,
-                 Document, Finding, Risk, Deliverable, AuditLog, Dataset, AdjustingEntry, SamplingRun)
+                 Document, Finding, Risk, Deliverable, AuditLog, Dataset, AdjustingEntry, SamplingRun, Notification)
 from .engines import audit as audit_eng
 from .engines.money import D, q2
 
@@ -104,6 +104,13 @@ def client_put(h, i):
 def client_list(h):
     h.need("clients.read"); q = h.q(Client)
     if h.get_argument("archived", "0") != "1": q = q.filter(Client.archived.is_(False) | Client.archived.is_(None))
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, Client.name_en, Client.name_ar, Client.client_code, Client.cr_number, Client.vat_number, Client.zakat_number, Client.city, Client.contact_name)
+        if sf is not None: q = q.filter(sf)
+        for k in ("industry", "risk_rating", "country"):
+            if h.get_argument(k, None): q = q.filter(getattr(Client, k) == h.get_argument(k))
+        return pagination.apply(h, q, {"created_at": Client.created_at, "name_en": Client.name_en, "client_code": Client.client_code, "city": Client.city, "industry": Client.industry, "risk_rating": Client.risk_rating},
+                                default_sort=Client.created_at, serializer=row)
     s = (h.get_argument("q", "") or "").strip().lower()
     out = []
     for c in q.order_by(Client.created_at.desc()).all():
@@ -238,6 +245,11 @@ def eng_list(h):
     for k in ("client_id", "status", "service_category", "risk_level"):
         v = h.get_argument(k, None)
         if v: q = q.filter(getattr(Engagement, k) == v)
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, Engagement.number, Engagement.title, Engagement.scope)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"created_at": Engagement.created_at, "number": Engagement.number, "title": Engagement.title, "status": Engagement.status, "due_date": Engagement.due_date, "risk_level": Engagement.risk_level},
+                                default_sort=Engagement.created_at, serializer=row)
     s = (h.get_argument("q", "") or "").lower()
     return [row(e) for e in q.order_by(Engagement.created_at.desc()).all() if not s or s in f"{e.number} {e.title} {e.scope or ''}".lower()]
 
@@ -355,22 +367,35 @@ def stage_action(h, i):
         msg = stage_gate(h, e, s)
         if msg: raise HttpError(409, msg)
         s.status = "submitted"
-    elif act in ("approve", "return"):
+    elif act in ("approve", "return", "reject"):
         h.need("audit.review")
         if s.status != "submitted": raise HttpError(409, "only a submitted stage can be reviewed")
         need_rank = max(1, STAGE_MIN_RANK.get(s.key, 1))
         if sec.rank(h.user.role) < need_rank: raise HttpError(403, f"this stage needs review by {sec.LEVEL_NAME.get(need_rank, 'a senior role')} or above")
-        if h.user.id == s.assigned_user_id: raise HttpError(409, "separation of duties: the person who did the stage cannot approve it")
+        if h.user.id == s.assigned_user_id: raise HttpError(409, "separation of duties: the person who did the stage cannot review it")
         if s.reviewer_id and h.user.id != s.reviewer_id and sec.rank(h.user.role) < 3: raise HttpError(403, "only the responsible reviewer (or a partner) can review this stage")
-        if act == "return":
-            if not reason: raise HttpError(400, "a reason is required to return a stage")
-            s.status = "returned"
-        else:
+        if act == "approve":
             open_notes = h.db.query(Comment).filter_by(tenant_id=s.tenant_id, entity_type="stage", entity_id=s.id, kind="review_note", resolved=False).count()
             if open_notes: raise HttpError(409, f"{open_notes} review note(s) are unresolved")
             s.status = "approved"
+        else:
+            if not reason: raise HttpError(400, f"a reason is required to {act} a stage")
+            s.status = "returned" if act == "return" else "rejected"
+    elif act == "reopen":
+        if sec.rank(h.user.role) < 2: raise HttpError(403, "only managers and partners can reopen a stage")
+        if not reason or len(reason) < 10: raise HttpError(400, "a reason of at least 10 characters is required to reopen a stage")
+        if e.locked: raise HttpError(409, "engagement is finally locked; unlock it first")
+        if s.status not in ("approved", "rejected"): raise HttpError(409, f"stage is {s.status}; only approved or rejected stages can be reopened")
+        later = h.db.query(EngagementStage).filter(EngagementStage.engagement_id == e.id, EngagementStage.seq > s.seq, EngagementStage.status == "approved").count()
+        if later: raise HttpError(409, f"{later} later stage(s) are already approved; reopen them first")
+        s.status = "in_progress"
+    elif act == "escalate":
+        if not reason: raise HttpError(400, "a reason is required to escalate a stage")
+        for uid_ in {s.reviewer_id, s.assigned_user_id, e.manager_id, e.partner_id} - {None, h.user.id}:
+            h.db.add(Notification(tenant_id=h.user.tenant_id, user_id=uid_, client_id=e.client_id,
+                                  text=f"ESCALATION: stage {s.seq} ({s.key}) of {e.number or e.title}: {reason}"[:400], created_at=ts_now()))
     else:
-        raise HttpError(400, "action must be start, submit, approve or return")
+        raise HttpError(400, "action must be start, submit, approve, return, reject, reopen or escalate")
     s.updated_at = ts_now(); h.db.commit(); add_event(h, "stage", s.id, act, level=s.seq, reason=reason)
     allst = h.db.query(EngagementStage).filter_by(engagement_id=e.id).all()
     e.progress = round(sum(1 for x in allst if x.status == "approved") * 100 / len(allst))
@@ -475,6 +500,11 @@ def wp_list2(h):
     h.need("audit.read"); q = h.db.query(WorkingPaper).filter_by(tenant_id=h.user.tenant_id)
     for k in ("engagement_id", "ref_letter", "status"):
         if h.get_argument(k, None): q = q.filter(getattr(WorkingPaper, k) == h.get_argument(k))
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, WorkingPaper.title, WorkingPaper.number)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"ref_letter": WorkingPaper.ref_letter, "number": WorkingPaper.number, "status": WorkingPaper.status, "updated_at": WorkingPaper.updated_at, "created_at": WorkingPaper.created_at},
+                                default_sort=WorkingPaper.number, serializer=lambda w: wp_row(h, w, full=False))
     return [wp_row(h, w, full=False) for w in q.order_by(WorkingPaper.ref_letter, WorkingPaper.number).all()]
 
 @route("GET", r"/api/working-papers/([0-9a-f]+)")
@@ -574,7 +604,16 @@ def evidence_search(h):
     h.need("docs.read"); q = h.q(Document)
     for k in ("engagement_id", "client_id", "doc_class", "review_status"):
         if h.get_argument(k, None): q = q.filter(getattr(Document, k) == h.get_argument(k))
-    s = (h.get_argument("q", "") or "").strip().lower(); names = user_names(h); out = []
+    names = user_names(h)
+    ser = lambda d: ({**{k: v for k, v in row(d).items() if k != "extracted_text"},
+                      "uploader": (names.get(d.uploaded_by) or {}).get("name"),
+                      "links": [{"id": l.id, "type": l.link_type, "ref": l.link_ref} for l in h.db.query(EvidenceLink).filter_by(tenant_id=d.tenant_id, document_id=d.id).all()]})
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, Document.filename, Document.extracted_text)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"created_at": Document.created_at, "filename": Document.filename, "size": Document.size, "review_status": Document.review_status, "doc_class": Document.doc_class},
+                                default_sort=Document.created_at, serializer=ser)
+    s = (h.get_argument("q", "") or "").strip().lower(); out = []
     for d in q.order_by(Document.created_at.desc()).limit(500).all():
         hay = (d.filename + " " + (d.extracted_text or "")).lower()
         if s and s not in hay: continue

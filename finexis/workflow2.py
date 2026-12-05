@@ -118,6 +118,36 @@ def run_escalations(h):
                 for uid_ in {s.assigned_user_id, s.reviewer_id, e.manager_id}: push(uid_, f"OVERDUE: stage {s.seq} ({s.key}) of {e.number or e.title} was due {s.due_date}", e.client_id)
     h.db.commit(); return out
 
+@route("POST", r"/api/engagements/([0-9a-f]+)/complete")
+def eng_complete(h, i):
+    """Mark an engagement completed: requires a fully satisfied completion checklist (and, for external audits,
+    every stage approved). Only a partner or the administrator may complete an engagement."""
+    b = need_body(h, "engagements.write"); e = _eng(h, i)
+    if h.user.role not in SENIOR: raise HttpError(403, "only a partner or administrator can mark an engagement completed")
+    if e.locked: raise HttpError(409, "engagement is finally locked; unlock it first")
+    if e.status == "completed": raise HttpError(409, "engagement is already completed")
+    if e.status == "cancelled": raise HttpError(409, "a cancelled engagement cannot be completed")
+    chk = checklist(h, e)
+    if not chk["ready"]: raise HttpError(409, "completion checklist is not satisfied: " + "; ".join(x["detail"] for x in chk["items"] if not x["ok"]))
+    e.status = "completed"; e.progress = 100; h.db.commit()
+    add_event(h, "engagement", e.id, "completed", reason=b.get("reason"))
+    for uid_ in {e.partner_id, e.manager_id} - {None, h.user.id}: _notify(h, uid_, f"Engagement {e.number or e.title} marked completed", e.client_id)
+    h.db.commit(); return row(e)
+
+@route("POST", r"/api/engagements/([0-9a-f]+)/cancel")
+def eng_cancel(h, i):
+    """Cancel an open engagement. Requires a documented reason; locked or completed engagements cannot be cancelled."""
+    b = need_body(h, "engagements.write"); e = _eng(h, i)
+    if h.user.role not in LEAD: raise HttpError(403, "only managers and partners can cancel an engagement")
+    if e.locked: raise HttpError(409, "engagement is finally locked; unlock it first")
+    if e.status in ("completed", "cancelled"): raise HttpError(409, f"engagement is {e.status}")
+    reason = need_str(b, "reason")
+    if len(reason) < 10: raise HttpError(400, "reason must be at least 10 characters")
+    e.status = "cancelled"; h.db.commit()
+    add_event(h, "engagement", e.id, "cancelled", reason=reason)
+    for uid_ in {e.partner_id, e.manager_id} - {None, h.user.id}: _notify(h, uid_, f"Engagement {e.number or e.title} cancelled: {reason}", e.client_id)
+    h.db.commit(); return row(e)
+
 @route("POST", "/api/workflow/escalations/run")
 def escalations(h):
     h.need("audit.review")

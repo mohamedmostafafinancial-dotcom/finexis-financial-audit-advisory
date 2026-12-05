@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 from .app import route, HttpError, row, ROUTES, Ctx
 from .practice import route_first, need_str, need_body, add_event, events, user_names, ts_now, tenant_user
-from . import security as sec, docs, ai as ai_mod
+from . import security as sec, docs, ai as ai_mod, pagination
 from .db import (now, uid, User, Client, Engagement, EngagementStage, WorkingPaper, Comment, Document, EvidenceLink, Finding, Risk, Deliverable, Dataset, DatasetLine,
                  AdjustingEntry, SamplingRun, AccountMap, FxRate, Message, Notification, ModelRun, Session as DbSession)
 from .engines import accounting as ac, sampling as smp, statements2 as fs2, fx as fxe
@@ -133,7 +133,13 @@ def sampling_run(h):
 def sampling_list(h):
     h.need("audit.read"); q = h.db.query(SamplingRun).filter_by(tenant_id=h.user.tenant_id)
     if h.get_argument("engagement_id", None): q = q.filter(SamplingRun.engagement_id == h.get_argument("engagement_id"))
-    return [{k: v for k, v in row(r).items() if k not in ("population", "result")} | {"selected_count": (r.result or {}).get("selected_count")} for r in q.order_by(SamplingRun.created_at.desc()).all()]
+    ser = lambda r: {k: v for k, v in row(r).items() if k not in ("population", "result")} | {"selected_count": (r.result or {}).get("selected_count")}
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, SamplingRun.name, SamplingRun.method)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"created_at": SamplingRun.created_at, "name": SamplingRun.name, "method": SamplingRun.method},
+                                default_sort=SamplingRun.created_at, serializer=ser)
+    return [ser(r) for r in q.order_by(SamplingRun.created_at.desc()).all()]
 
 @route("GET", r"/api/sampling/([0-9a-f]+)")
 def sampling_get(h, i):
@@ -191,6 +197,12 @@ def aje_new(h):
 def aje_list(h):
     h.need("audit.read"); q = h.db.query(AdjustingEntry).filter_by(tenant_id=h.user.tenant_id)
     if h.get_argument("engagement_id", None): q = q.filter(AdjustingEntry.engagement_id == h.get_argument("engagement_id"))
+    if h.get_argument("status", None): q = q.filter(AdjustingEntry.status == h.get_argument("status"))
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, AdjustingEntry.ref, AdjustingEntry.debit_account, AdjustingEntry.credit_account, AdjustingEntry.description)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"ref": AdjustingEntry.ref, "amount": AdjustingEntry.amount, "status": AdjustingEntry.status, "created_at": AdjustingEntry.created_at},
+                                default_sort=AdjustingEntry.ref, serializer=row)
     return [row(a) for a in q.order_by(AdjustingEntry.ref).all()]
 
 @route("POST", r"/api/adjusting-entries/([0-9a-f]+)/action")
@@ -320,12 +332,24 @@ def msg_list(h):
     if h.user.role == "client_user": h.need("portal.access"); cid = h.user.client_id
     else: h.need("messages.write"); cid = h.client_ok(h.get_argument("client_id", None)).id
     names = user_names(h)
-    return [{**row(m), "sender": (names.get(m.sender_id) or {}).get("name")} for m in h.db.query(Message).filter_by(tenant_id=h.user.tenant_id, client_id=cid).order_by(Message.created_at).all()]
+    q = h.db.query(Message).filter_by(tenant_id=h.user.tenant_id, client_id=cid)
+    ser = lambda m: {**row(m), "sender": (names.get(m.sender_id) or {}).get("name")}
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, Message.body)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"created_at": Message.created_at}, default_sort=Message.created_at, serializer=ser)
+    return [ser(m) for m in q.order_by(Message.created_at).all()]
 
 @route("GET", "/api/notifications")
 def notif_list(h):
     if not h.user: raise HttpError(401, "authentication required")
-    return [row(n) for n in h.db.query(Notification).filter_by(tenant_id=h.user.tenant_id, user_id=h.user.id).order_by(Notification.created_at.desc()).limit(50).all()]
+    q = h.db.query(Notification).filter_by(tenant_id=h.user.tenant_id, user_id=h.user.id)
+    if h.get_argument("unread", "0") == "1": q = q.filter(Notification.read.is_(False))
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, Notification.text)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"created_at": Notification.created_at, "read": Notification.read}, default_sort=Notification.created_at, serializer=row)
+    return [row(n) for n in q.order_by(Notification.created_at.desc()).limit(50).all()]
 
 @route("POST", r"/api/notifications/([0-9a-f]+)/read")
 def notif_read(h, i):
@@ -337,7 +361,13 @@ def notif_read(h, i):
 @route("GET", "/api/portal/queries")
 def portal_queries(h):
     h.need("portal.access"); from .db import InfoRequest
-    return [row(r) for r in h.q(InfoRequest).filter(InfoRequest.client_id == h.user.client_id, InfoRequest.kind == "query").all()]
+    q = h.q(InfoRequest).filter(InfoRequest.client_id == h.user.client_id, InfoRequest.kind == "query")
+    if pagination.wanted(h):
+        sf = pagination.search_filter(h, InfoRequest.title, InfoRequest.description, InfoRequest.response)
+        if sf is not None: q = q.filter(sf)
+        return pagination.apply(h, q, {"created_at": InfoRequest.created_at, "title": InfoRequest.title, "status": InfoRequest.status, "due_date": InfoRequest.due_date},
+                                default_sort=InfoRequest.created_at, serializer=row)
+    return [row(r) for r in q.all()]
 
 # ====================================================================== sessions
 @route("GET", "/api/auth/sessions")

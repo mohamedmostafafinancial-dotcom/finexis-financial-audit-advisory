@@ -20,15 +20,23 @@ class Settings:
         self.backup_encrypt = env("FINEXIS_BACKUP_ENCRYPT", "0") == "1"     # encrypt archives at rest
         self.backup_interval_hours = float(env("FINEXIS_BACKUP_INTERVAL_HOURS", "0"))  # 0 = scheduled backups off
         self.pg_bin_dir = env("FINEXIS_PG_BIN_DIR")                           # dir holding pg_dump/pg_restore
-        # v1.2.0 AI provider (keys come from the environment, never code)
-        self.ai_provider = env("FINEXIS_AI_PROVIDER", "offline")             # offline | openai_compatible
-        self.ai_api_key = env("FINEXIS_AI_API_KEY")
-        self.ai_base_url = env("FINEXIS_AI_BASE_URL", "https://api.openai.com/v1")
-        self.ai_model = env("FINEXIS_AI_MODEL", "gpt-4o-mini")
-        self.ai_timeout = int(env("FINEXIS_AI_TIMEOUT", "30"))
-        self.ai_max_retries = int(env("FINEXIS_AI_MAX_RETRIES", "2"))
+        self.ai_max_retries = int(env("FINEXIS_AI_MAX_RETRIES") or env("AI_MAX_RETRIES") or "2")
         self.ai_price_in_per_1k = float(env("FINEXIS_AI_PRICE_INPUT_PER_1K", "0"))
         self.ai_price_out_per_1k = float(env("FINEXIS_AI_PRICE_OUTPUT_PER_1K", "0"))
+        # v1.2.1 email (SMTP) - credentials come only from the environment (FINEXIS_SMTP_* preferred, SMTP_* accepted)
+        self.smtp_host = env("FINEXIS_SMTP_HOST") or env("SMTP_HOST")
+        self.smtp_port = int(env("FINEXIS_SMTP_PORT") or env("SMTP_PORT") or "587")
+        self.smtp_username = env("FINEXIS_SMTP_USERNAME") or env("SMTP_USERNAME")
+        self.smtp_password = env("FINEXIS_SMTP_PASSWORD") or env("SMTP_PASSWORD")
+        self.smtp_from_email = env("FINEXIS_SMTP_FROM_EMAIL") or env("SMTP_FROM_EMAIL")
+        self.smtp_from_name = env("FINEXIS_SMTP_FROM_NAME") or env("SMTP_FROM_NAME") or "FINEXIS"
+        self.smtp_use_tls = (env("FINEXIS_SMTP_USE_TLS") or env("SMTP_USE_TLS") or "true").lower()
+        # v1.2.1 AI provider aliases (AI_PROVIDER/AI_API_KEY/AI_MODEL/AI_BASE_URL/AI_TIMEOUT per deployment guide)
+        self.ai_provider = env("FINEXIS_AI_PROVIDER") or env("AI_PROVIDER") or "offline"
+        self.ai_api_key = env("FINEXIS_AI_API_KEY") or env("AI_API_KEY")
+        self.ai_base_url = env("FINEXIS_AI_BASE_URL") or env("AI_BASE_URL") or "https://api.openai.com/v1"
+        self.ai_model = env("FINEXIS_AI_MODEL") or env("AI_MODEL") or "gpt-4o-mini"
+        self.ai_timeout = int(env("FINEXIS_AI_TIMEOUT") or env("AI_TIMEOUT") or "30")
         key = env("FINEXIS_SECRET_KEY")
         if not key:
             if self.env == "production":

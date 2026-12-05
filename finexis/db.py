@@ -422,6 +422,44 @@ class AiUsage(Base):
     status = Column(String(20), default="ok")                 # ok | offline | error | refused
     error = Column(Text)
 
+# ---------------------------------------------------------------- v1.2.1 email + password reset models
+class EmailQueue(Base):
+    """Durable outbound email queue. Status: queued (never sent), sent (SMTP accepted it), failed (retries exhausted),
+    suppressed (user preference or duplicate). 'sent' means the SMTP server accepted the message; end-to-end delivery
+    is only confirmed by the provider and is never claimed without it."""
+    __tablename__ = "email_queue"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), index=True)
+    user_id = Column(String(32), index=True)
+    event = Column(String(60)); template = Column(String(60)); locale = Column(String(5), default="ar")
+    to_email = Column(String(200), nullable=False); to_name = Column(String(200))
+    subject = Column(String(300)); body_html = Column(Text); body_text = Column(Text)
+    dedupe_key = Column(String(120), unique=True)
+    status = Column(String(20), default="queued", index=True)
+    attempts = Column(Integer, default=0); max_attempts = Column(Integer, default=5)
+    last_error = Column(Text); next_retry_at = Column(String(32), index=True)
+    created_at = Column(String(32), default=lambda: now().isoformat()); sent_at = Column(String(32))
+
+class NotificationPreference(Base):
+    """Per-user email notification preferences. Transactional security mail (password reset, security alerts) always sends."""
+    __tablename__ = "notification_preferences"
+    user_id = Column(String(32), ForeignKey("users.id"), primary_key=True)
+    tenant_id = Column(String(32), index=True)
+    email_enabled = Column(Boolean, default=True)
+    events = Column(JSONText)                      # optional list of event names to receive; null = all
+    locale = Column(String(5), default="ar")
+    updated_at = Column(String(32))
+
+class PasswordResetToken(Base):
+    """Self-service password reset tokens: SHA-256 hashed at rest, 30-minute expiry, single use."""
+    __tablename__ = "password_reset_tokens"
+    id = Column(String(32), primary_key=True, default=uid)
+    user_id = Column(String(32), ForeignKey("users.id"), nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True)
+    created_at = Column(String(32), default=lambda: now().isoformat())
+    expires_at = Column(String(32), index=True)
+    used = Column(Boolean, default=False); used_at = Column(String(32)); ip = Column(String(64))
+
 def make_engine(url):
     if url.startswith("sqlite"):
         path = url.replace("sqlite:///", "", 1)

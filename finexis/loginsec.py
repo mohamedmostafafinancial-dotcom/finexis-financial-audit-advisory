@@ -91,4 +91,12 @@ def notify_admins_lockout(db, user, ip):
         db.add(Notification(tenant_id=user.tenant_id, user_id=admin.id,
                             text=f"Security: account {user.email} locked after repeated failed logins (IP {ip or 'unknown'})",
                             created_at=now().isoformat()))
+    try:
+        from . import emailer
+        for admin in db.query(User).filter_by(tenant_id=user.tenant_id, role="system_admin", active=True).all():
+            emailer.queue_mail(db, user.tenant_id, "security_alert", admin.email, admin.name, admin.id,
+                               {"Account": user.email, "Event": "account locked after repeated failed logins", "IP": ip or "unknown"},
+                               dedupe_key=f"lockout:{user.id}:{now().isoformat()[:13]}", locale=emailer.locale_for(db, admin))
+    except Exception:
+        pass
     db.commit()
