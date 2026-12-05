@@ -11,9 +11,13 @@ def _find(rates, date, base, quote):
     c = [r for r in rates if r["base"] == base and r["quote"] == quote and r["rate_date"] <= date]
     return max(c, key=lambda r: r["rate_date"]) if c else None
 
-def lookup(rates, date, src, dst):
+def lookup(rates, date, src, dst, _visited=None):
     """rates: [{rate_date, base, quote, rate, source}] (1 base = rate quote). Uses the latest rate on or before date.
-    Never invents a rate: raises RateMissing."""
+    Never invents a rate: raises RateMissing. _visited guards the bridge recursion against cycles."""
+    visited = _visited if _visited is not None else set()
+    if (src, dst) in visited:
+        raise RateMissing(f"cyclic bridge path through {src}/{dst}")
+    visited = visited | {(src, dst)}
     if src == dst:
         return {"rate": D(1), "source": "identity", "effective_date": date, "path": [src]}
     r = _find(rates, date, src, dst)
@@ -26,7 +30,7 @@ def lookup(rates, date, src, dst):
         if b in (src, dst):
             continue
         try:
-            a = lookup(rates, date, src, b); c = lookup(rates, date, b, dst)
+            a = lookup(rates, date, src, b, visited); c = lookup(rates, date, b, dst, visited)
         except RateMissing:
             continue
         return {"rate": a["rate"] * c["rate"], "source": f"{a['source']} x {c['source']}", "effective_date": min(a["effective_date"], c["effective_date"]), "path": [src, b, dst]}

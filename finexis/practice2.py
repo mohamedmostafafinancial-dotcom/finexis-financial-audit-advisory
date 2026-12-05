@@ -1,5 +1,5 @@
 """v1.1.0 part 2: trial balance tools and statements, sampling, findings and adjusting entries, FX, portal messaging, sessions, practice reports and AI drafts."""
-import base64, csv, io, re
+import base64, csv, io, json, re
 from datetime import date
 from decimal import Decimal
 from .app import route, HttpError, row, ROUTES, Ctx
@@ -148,7 +148,7 @@ def sampling_replay(h, i):
     if not r: raise HttpError(404, "not found")
     p = r.params
     res = smp.select(r.method, r.population, p["sample_size"], r.seed, tolerable=D(p["tolerable_misstatement"]), strata=p.get("strata"), key_threshold=p.get("key_threshold"))
-    return {"identical": res["selected"] == r.result["selected"] and res["population_hash"] == r.population_hash, "population_hash": res["population_hash"], "seed": r.seed}
+    return {"identical": json.loads(json.dumps(res["selected"], default=str)) == json.loads(json.dumps(r.result["selected"], default=str)) and res["population_hash"] == r.population_hash, "population_hash": res["population_hash"], "seed": r.seed}
 
 @route("POST", r"/api/sampling/([0-9a-f]+)/evaluate")
 def sampling_eval(h, i):
