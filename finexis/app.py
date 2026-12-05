@@ -7,7 +7,7 @@ from sqlalchemy import func
 from . import __version__, calcs, ai, reports, security as sec, docs, loginsec
 from .config import Settings
 from .db import (Base, make_engine, make_sessionmaker, now, uid, Tenant, User, Client, Engagement, Dataset, DatasetLine, Document, Workpaper, Finding,
-                 ModelRun, Risk, Control, InfoRequest, Deliverable, AuditLog, AccountMap, MfaRecoveryCode)
+                 ModelRun, Risk, Control, InfoRequest, Deliverable, AuditLog, AccountMap, MfaRecoveryCode, Session as DbSession)
 from .engines import accounting as ac, fsa, audit as audit_eng, risk as risk_eng, ifrs, tax
 from .engines.money import D, q2
 
@@ -245,7 +245,26 @@ def change_pw(h):
     if not h.user: raise HttpError(401, "authentication required")
     b = h.body()
     if not sec.verify_password(b.get("current", ""), h.user.password_hash): raise HttpError(401, "current password incorrect")
-    sec.check_password_policy(b.get("new", "")); h.user.password_hash = sec.hash_password(b["new"]); h.db.commit(); h.audit("password_changed"); return {"ok": True}
+    if b.get("new") == b.get("current"): raise HttpError(400, "new password must differ from the current one")
+    try: sec.check_password_policy(b.get("new", ""))
+    except ValueError as e: raise HttpError(400, str(e))
+    h.user.password_hash = sec.hash_password(b["new"])
+    # a password change ends every other session of this user (a stolen session must not survive it)
+    revoked = h.db.query(DbSession).filter(DbSession.user_id == h.user.id, DbSession.id != h.sess.id).delete() if h.sess else 0
+    h.db.commit(); h.audit("password_changed", detail={"other_sessions_revoked": revoked}); return {"ok": True, "other_sessions_revoked": revoked}
+
+@route("POST", r"/api/users/([0-9a-f]+)/reset-password")
+def admin_reset_pw(h, i):
+    h.admin_only("only a system admin can reset another user's password")
+    u = h.db.query(User).filter_by(id=i, tenant_id=h.user.tenant_id).first()
+    if not u: raise HttpError(404, "user not found")
+    try: sec.check_password_policy(h.body().get("new", ""))
+    except ValueError as e: raise HttpError(400, str(e))
+    u.password_hash = sec.hash_password(h.body()["new"]); u.failed_logins = 0; u.locked_until = None
+    n = h.db.query(DbSession).filter(DbSession.user_id == u.id).delete()
+    from .db import LoginAttempt   # clear the throttle for this account; the lockout itself stays in the hash-chained audit log
+    cleared = h.db.query(LoginAttempt).filter(LoginAttempt.email == u.email.lower(), LoginAttempt.success == False).delete(); h.db.commit()  # noqa: E712
+    h.audit("password_reset_by_admin", "user", u.id, {"sessions_revoked": n, "failed_attempts_cleared": cleared}); return {"ok": True, "sessions_revoked": n}
 
 # ---------------------------------------------------------------- users
 @route("GET", "/api/users")

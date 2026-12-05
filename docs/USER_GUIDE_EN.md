@@ -7,3 +7,6 @@
 6. **AI assistant**: rule-based explanations of approved data with sources. It never posts entries.
 7. **Administration**: users, audit-log verification, backup.
 Results are decision support. A qualified professional must review them before use.
+
+## v1.2.0 additions
+Admin screen: backup history, login-protection limits, recent login attempts, AI draft generator (offline unless the administrator configures a provider and consents). Engagements: reopen, reassign, change due date (each needs a reason), completion checklist, final lock. Reports: 8 new report types in Arabic and English.

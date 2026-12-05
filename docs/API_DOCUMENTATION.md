@@ -20,3 +20,23 @@ The live list is `finexis/app.py` (`@route` decorators). Files are sent as base6
 
 ## v1.1.0 endpoints
 Clients: search/archive/restore/profile. Service categories. Engagements: category create, archive, stages/init, workflow. Stages: update, action (start/submit/approve/return). Comments and review notes, approvals. Working papers: CRUD with autosave (base_version, 409 on conflict), versions, action (submit/review/return/reject/reopen). Evidence: documents preview/review/links/versions/extract, fields verify. Datasets: preview, manual entry, account-maps, apply-maps. Statements: GET /api/statements, datasets/compare. Sampling: size, run, list, get, replay, evaluate. Findings status. Adjusting entries: create, list, action (submit/approve/reject/classify/post), misstatements. FX: rates, convert, calc. Messages, notifications, portal queries. Auth sessions list and revoke. GET /api/practice/dashboard (9 KPIs).
+
+## v1.2.0 additions
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| GET | /api/health/ready | public | DB + schema readiness |
+| POST | /api/backup | admin, managing partner | run backup |
+| GET | /api/backups | admin, managing partner | history |
+| POST | /api/backups/verify | admin, managing partner | verify archive in backup dir |
+| POST | /api/backups/restore | system admin | restore archive |
+| GET/PUT | /api/admin/security-settings | system admin | login-protection limits, ai.external_consent |
+| GET | /api/admin/login-attempts | system admin | attempt log |
+| GET | /api/ai/status, /api/ai/draft-kinds | ai.use | provider state, kinds |
+| POST | /api/ai/draft | ai.use | create draft {client_id, kind} |
+| GET | /api/engagements/{id}/checklist | engagements.read | completion checklist (never an opinion) |
+| POST | /api/engagements/{id}/reopen | manager, partner | reopen completed engagement, reason >= 10 chars |
+| POST | /api/engagements/{id}/reassign | manager, partner | partner/manager/reviewer, reason required |
+| POST | /api/engagements/{id}/due-date | manager, partner | change due date, reason required |
+| POST | /api/engagements/{id}/lock, /unlock | partner / managing partner | final lock; unlock needs reason |
+| POST | /api/workflow/escalations/run | manager, partner | overdue notifications (once per user per day) |
+Also: MFA recovery-code regeneration and disable endpoints under /api/auth/mfa/. 20 report kinds are listed by GET /api/report-kinds.

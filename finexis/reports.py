@@ -412,7 +412,7 @@ caption { text-align:start; font-weight:600; color:#0B2545; padding:4px 0 }
 {% if s.get('kv') %}<table class="kv">{% for a,b in s.kv %}<tr><td>{{ a }}</td><td>{{ b }}</td></tr>{% endfor %}</table>{% endif %}
 {% for t in s.get('tables', []) %}<table>{% if t.get('title') %}<caption>{{ t.title }}</caption>{% endif %}<tr>{% for c in t.cols %}<th>{{ c }}</th>{% endfor %}</tr>{% for r in t.rows %}<tr>{% for c in r %}<td>{{ c if c is not none else '-' }}</td>{% endfor %}</tr>{% endfor %}</table>{% endfor %}
 {% if s.get('chart') %}{{ s.chart|safe }}{% endif %}{% endfor %}
-<div class="footer">{{ d.brand }} | FINEXIS v1.1.0 | {{ d.demo_note if d.demo else '' }}</div></body></html>""")
+<div class="footer">{{ d.brand }} | FINEXIS v1.2.0 | {{ d.demo_note if d.demo else '' }}</div></body></html>""")
 
 def structure(d):
     lang = d["lang"]

@@ -87,3 +87,23 @@ class TestBackupApi(Base):
 
 if __name__ == "__main__":
     import unittest; unittest.main()
+
+class TestPasswordAndSessions(Base):
+    def test_password_change_revokes_other_sessions_and_validates(self):
+        t1 = self.login("analyst"); t2 = self.login("analyst")
+        self.assertEqual(self.api("GET", "/api/clients", t2)[0], 200)
+        self.assertEqual(self.api("POST", "/api/auth/password", t1, {"current": PW, "new": "weak"})[0], 400)
+        self.assertEqual(self.api("POST", "/api/auth/password", t1, {"current": PW, "new": PW})[0], 400)
+        self.assertEqual(self.api("POST", "/api/auth/password", t1, {"current": "wrong", "new": "New-Passw0rd-Z1x"})[0], 401)
+        c, r = self.api("POST", "/api/auth/password", t1, {"current": PW, "new": "New-Passw0rd-Z1x"}); self.assertEqual(c, 200); self.assertGreaterEqual(r["other_sessions_revoked"], 1)
+        self.assertEqual(self.api("GET", "/api/clients", t1)[0], 200)   # current session stays
+        self.assertEqual(self.api("GET", "/api/clients", t2)[0], 401)   # other session ended
+        self.assertEqual(self.login("analyst", "New-Passw0rd-Z1x") is not None and isinstance(self.login("analyst", "New-Passw0rd-Z1x"), str), True)
+    def test_admin_reset_clears_lock_and_sessions(self):
+        for _ in range(5): self.login("viewer", "bad")
+        self.assertEqual(self.login("viewer")[0], 423)
+        a = self.login("admin"); c, us = self.api("GET", "/api/users", a); vid = [u["id"] for u in us if u["email"].startswith("viewer@")][0]
+        self.assertEqual(self.api("POST", f"/api/users/{vid}/reset-password", self.login("analyst"), {"new": "Reset-Passw0rd-Q2x"})[0], 403)
+        self.assertEqual(self.api("POST", f"/api/users/{vid}/reset-password", a, {"new": "weak"})[0], 400)
+        self.assertEqual(self.api("POST", f"/api/users/{vid}/reset-password", a, {"new": "Reset-Passw0rd-Q2x"})[0], 200)
+        self.assertIsInstance(self.login("viewer", "Reset-Passw0rd-Q2x"), str)
