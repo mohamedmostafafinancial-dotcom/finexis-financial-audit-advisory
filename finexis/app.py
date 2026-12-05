@@ -1,0 +1,620 @@
+"""FINEXIS HTTP application (Tornado). A small regex router dispatches JSON endpoints under /api."""
+import base64, hashlib, json, os, re, shutil, subprocess, sys, time
+from datetime import timedelta, date
+from decimal import Decimal
+import tornado.ioloop, tornado.web
+from sqlalchemy import func
+from . import __version__, calcs, ai, reports, security as sec, docs
+from .config import Settings
+from .db import (Base, make_engine, make_sessionmaker, now, uid, Tenant, User, Client, Engagement, Dataset, DatasetLine, Document, Workpaper, Finding,
+                 ModelRun, Risk, Control, InfoRequest, Deliverable, AuditLog)
+from .engines import accounting as ac, fsa, audit as audit_eng, risk as risk_eng, ifrs, tax
+from .engines.money import D, q2
+
+ROUTES = []
+def route(method, pattern):
+    def deco(fn):
+        ROUTES.append((method, re.compile("^" + pattern + "$"), fn)); return fn
+    return deco
+
+class HttpError(Exception):
+    def __init__(self, status, msg, **extra):
+        self.status, self.msg, self.extra = status, msg, extra
+
+def enc(o):
+    if isinstance(o, Decimal):
+        return format(o, "f")
+    if hasattr(o, "__table__"):
+        return {c.name: getattr(o, c.name) for c in o.__table__.columns if c.name not in ("password_hash", "mfa_secret_enc", "storage_path", "token_hash")}
+    return str(o)
+
+def row(o):
+    return json.loads(json.dumps(o, default=enc))
+
+class Ctx:
+    """Context handed to dataset-based calculators."""
+    def __init__(self, db, user):
+        self.db, self.user = db, user
+    def dataset(self, did):
+        ds = self.db.query(Dataset).filter_by(id=did, tenant_id=self.user.tenant_id).first()
+        if not ds:
+            raise HttpError(404, "dataset not found")
+        if ds.status != "approved":
+            raise HttpError(409, "dataset is not approved: review and approve the imported data first")
+        return ds, self.db.query(DatasetLine).filter_by(dataset_id=ds.id, tenant_id=ds.tenant_id).all()
+
+class Api(tornado.web.RequestHandler):
+    def initialize(self, app_ctx):
+        self.app_ctx = app_ctx
+    def set_default_headers(self):
+        self.set_header("X-Content-Type-Options", "nosniff"); self.set_header("X-Frame-Options", "DENY")
+        self.set_header("Cache-Control", "no-store"); self.set_header("Referrer-Policy", "no-referrer")
+    async def dispatch(self, path):
+        db = self.app_ctx["Session"]()
+        self.db, self.user, self.sess = db, None, None
+        try:
+            tok = self.request.headers.get("Authorization", "")[7:] if self.request.headers.get("Authorization", "").startswith("Bearer ") else None
+            self.user, self.sess = sec.lookup_session(db, tok)
+            for m, rx, fn in ROUTES:
+                mt = rx.match(path)
+                if m == self.request.method and mt:
+                    if self.sess and self.sess.mfa_pending and not path.startswith("/api/auth/"):
+                        raise HttpError(403, "MFA enrolment required before using the system", code="mfa_setup_required")
+                    out = fn(self, *mt.groups())
+                    if out is not None:
+                        self.set_header("Content-Type", "application/json"); self.write(json.dumps(out, default=enc, ensure_ascii=False))
+                    return
+            raise HttpError(404, "no such endpoint")
+        except HttpError as e:
+            self.set_status(e.status); self.write({"error": e.msg, **e.extra})
+        except ValueError as e:
+            self.set_status(400); self.write({"error": str(e)})
+        except Exception as e:  # never leak internals
+            db.rollback(); self.set_status(500); self.write({"error": "internal error"}); print("ERROR", type(e).__name__, e, file=sys.stderr)
+        finally:
+            db.close()
+    get = post = put = delete = dispatch
+    def prepare(self):
+        pass
+    # helpers
+    def body(self):
+        try:
+            return json.loads(self.request.body or b"{}")
+        except Exception:
+            raise HttpError(400, "invalid JSON")
+    def need(self, perm):
+        if not self.user:
+            raise HttpError(401, "authentication required")
+        if not sec.can(self.user.role, perm):
+            sec.log(self.db, self.user.tenant_id, self.user.id, "access_denied", detail={"perm": perm, "path": self.request.path})
+            raise HttpError(403, "not permitted")
+        return self.user
+    def audit(self, action, et=None, eid=None, detail=None):
+        sec.log(self.db, self.user.tenant_id, self.user.id, action, et, eid, detail)
+    def q(self, M):
+        q = self.db.query(M).filter(M.tenant_id == self.user.tenant_id)
+        if self.user.role == "client_user" and hasattr(M, "client_id"):
+            q = q.filter(M.client_id == self.user.client_id)
+        return q
+    def get_or_404(self, M, i):
+        o = self.q(M).filter(M.id == i).first()
+        if not o:
+            raise HttpError(404, "not found")
+        return o
+    def client_ok(self, cid):
+        c = self.q(Client).filter(Client.id == cid).first() if cid else None
+        if not c:
+            raise HttpError(404, "client not found")
+        return c
+
+# ---------------------------------------------------------------- auth
+@route("POST", "/api/auth/login")
+def login(h):
+    b = h.body(); db = h.db
+    u = db.query(User).filter_by(email=(b.get("email") or "").lower().strip()).first()
+    if u and u.locked_until and u.locked_until > now().isoformat():
+        raise HttpError(423, "account temporarily locked")
+    if not u or not u.active or not sec.verify_password(b.get("password") or "", u.password_hash):
+        if u:
+            u.failed_logins = (u.failed_logins or 0) + 1
+            if u.failed_logins >= 5:
+                u.locked_until = (now() + timedelta(minutes=15)).isoformat(); u.failed_logins = 0
+            db.commit(); sec.log(db, u.tenant_id, u.id, "login_failed")
+        raise HttpError(401, "invalid credentials")
+    s = h.app_ctx["settings"]
+    if u.mfa_enabled:
+        secret = sec.fernet(s.secret_key).decrypt(u.mfa_secret_enc.encode()).decode()
+        if not b.get("otp"):
+            raise HttpError(401, "one-time code required", code="mfa_required")
+        if not sec.verify_totp(secret, b["otp"]):
+            sec.log(db, u.tenant_id, u.id, "mfa_failed"); raise HttpError(401, "invalid one-time code")
+    u.failed_logins = 0; db.commit()
+    pending = (u.role in s.require_mfa_roles) and not u.mfa_enabled
+    tok = sec.create_session(db, u, s.session_hours, mfa_pending=pending)
+    sec.log(db, u.tenant_id, u.id, "login", detail={"mfa_pending": pending})
+    return {"token": tok, "mfa_setup_required": pending, "user": me_dict(u)}
+
+def me_dict(u):
+    return {"id": u.id, "name": u.name, "email": u.email, "role": u.role, "client_id": u.client_id, "mfa_enabled": bool(u.mfa_enabled), "lang": u.lang,
+            "permissions": sorted(sec.PERMISSIONS[u.role]) if u.role != "system_admin" else ["*"]}
+
+@route("GET", "/api/auth/me")
+def me(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    return me_dict(h.user)
+
+@route("POST", "/api/auth/logout")
+def logout(h):
+    if h.sess:
+        h.sess.revoked = True; h.db.commit(); h.audit("logout")
+    return {"ok": True}
+
+@route("POST", "/api/auth/mfa/setup")
+def mfa_setup(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    secret = sec.new_totp_secret()
+    h.user.mfa_secret_enc = sec.fernet(h.app_ctx["settings"].secret_key).encrypt(secret.encode()).decode(); h.user.mfa_enabled = False; h.db.commit()
+    return {"secret": secret, "otpauth_uri": f"otpauth://totp/FINEXIS:{h.user.email}?secret={secret}&issuer=FINEXIS"}
+
+@route("POST", "/api/auth/mfa/confirm")
+def mfa_confirm(h):
+    if not h.user or not h.user.mfa_secret_enc: raise HttpError(400, "start MFA setup first")
+    secret = sec.fernet(h.app_ctx["settings"].secret_key).decrypt(h.user.mfa_secret_enc.encode()).decode()
+    if not sec.verify_totp(secret, h.body().get("otp", "")): raise HttpError(400, "invalid code")
+    h.user.mfa_enabled = True
+    if h.sess: h.sess.mfa_pending = False
+    h.db.commit(); h.audit("mfa_enabled"); return {"ok": True}
+
+@route("POST", "/api/auth/password")
+def change_pw(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    b = h.body()
+    if not sec.verify_password(b.get("current", ""), h.user.password_hash): raise HttpError(401, "current password incorrect")
+    sec.check_password_policy(b.get("new", "")); h.user.password_hash = sec.hash_password(b["new"]); h.db.commit(); h.audit("password_changed"); return {"ok": True}
+
+# ---------------------------------------------------------------- users
+@route("GET", "/api/users")
+def users(h):
+    h.need("users.read")
+    return [row(u) for u in h.db.query(User).filter_by(tenant_id=h.user.tenant_id).all()]
+
+@route("POST", "/api/users")
+def users_new(h):
+    h.need("users.manage"); b = h.body()
+    if b.get("role") not in sec.ROLES: raise HttpError(400, "unknown role")
+    if b["role"] == "client_user":
+        h.client_ok(b.get("client_id"))
+    sec.check_password_policy(b.get("password", ""))
+    if h.db.query(User).filter_by(email=b["email"].lower()).first(): raise HttpError(409, "email already exists")
+    u = User(tenant_id=h.user.tenant_id, email=b["email"].lower(), name=b["name"], role=b["role"], client_id=b.get("client_id"), password_hash=sec.hash_password(b["password"]))
+    h.db.add(u); h.db.commit(); h.audit("user_created", "user", u.id, {"role": u.role}); return row(u)
+
+# ---------------------------------------------------------------- generic CRUD
+ENT = {
+    "clients": (Client, "clients.read", "clients.write", ["name_en", "name_ar", "legal_form", "cr_number", "vat_number", "fiscal_year_end", "industry", "contact_name", "contact_email", "contact_phone", "currency"]),
+    "engagements": (Engagement, "engagements.read", "engagements.write", ["client_id", "type", "title", "period_start", "period_end", "status", "risk_level", "progress", "due_date", "team", "acceptance"]),
+    "risks": (Risk, "risk.read", "risk.write", ["client_id", "ref", "title", "category", "likelihood", "impact", "owner", "status", "mitigation"]),
+    "controls": (Control, "risk.read", "risk.write", ["client_id", "ref", "name", "risk_ref", "control_type", "frequency", "coso_component", "owner", "sample_size", "exceptions", "effectiveness"]),
+    "findings": (Finding, "findings.read", "findings.write", ["engagement_id", "workpaper_id", "title", "severity", "description", "recommendation", "status"]),
+    "requests": (InfoRequest, "requests.read", "requests.write", ["client_id", "engagement_id", "title", "description", "kind", "due_date"]),
+}
+def _validate_ent(h, name, d):
+    if "client_id" in d and name != "clients":
+        h.client_ok(d["client_id"])
+    if "engagement_id" in d and d["engagement_id"]:
+        h.get_or_404(Engagement, d["engagement_id"])
+    if name == "risks":
+        risk_eng.risk_rating(d.get("likelihood", 1), d.get("impact", 1))
+    if name == "clients" and d.get("vat_number") and not tax.VAT_NO.match(str(d["vat_number"])):
+        raise HttpError(400, "VAT number must be 15 digits starting and ending with 3")
+
+@route("GET", r"/api/(clients|engagements|risks|controls|findings|requests)")
+def ent_list(h, name):
+    M, r, w, f = ENT[name]
+    if name == "requests" and h.user and h.user.role == "client_user": h.need("portal.access")
+    else: h.need(r)
+    q = h.q(M)
+    for k in ("client_id", "engagement_id"):
+        v = h.get_argument(k, None)
+        if v and hasattr(M, k): q = q.filter(getattr(M, k) == v)
+    return [row(o) for o in q.order_by(M.created_at.desc()).all()]
+
+@route("POST", r"/api/(clients|engagements|risks|controls|findings|requests)")
+def ent_new(h, name):
+    M, r, w, f = ENT[name]; h.need(w); b = h.body()
+    d = {k: b[k] for k in f if k in b}
+    _validate_ent(h, name, d)
+    o = M(tenant_id=h.user.tenant_id, **d)
+    if name == "requests": o.created_by = h.user.id
+    h.db.add(o); h.db.commit(); h.audit(f"{name}_created", name, o.id); return row(o)
+
+@route("PUT", r"/api/(clients|engagements|risks|controls|findings)/([0-9a-f]+)")
+def ent_put(h, name, i):
+    M, r, w, f = ENT[name]; h.need(w); o = h.get_or_404(M, i); b = h.body()
+    d = {k: b[k] for k in f if k in b}; _validate_ent(h, name, {**row(o), **d})
+    for k, v in d.items(): setattr(o, k, v)
+    h.db.commit(); h.audit(f"{name}_updated", name, o.id, {"fields": list(d)}); return row(o)
+
+@route("GET", r"/api/(clients|engagements)/([0-9a-f]+)")
+def ent_get(h, name, i):
+    M, r, w, f = ENT[name]; h.need(r); return row(h.get_or_404(M, i))
+
+@route("GET", "/api/risks/heatmap")
+def heat(h):
+    h.need("risk.read"); q = h.q(Risk)
+    if h.get_argument("client_id", None): q = q.filter(Risk.client_id == h.get_argument("client_id"))
+    return risk_eng.heatmap([{"ref": r.ref, "title": r.title, "likelihood": r.likelihood, "impact": r.impact} for r in q.all()])
+
+@route("POST", "/api/controls/([0-9a-f]+)/test")
+def ctl_test(h, i):
+    h.need("risk.write"); c = h.get_or_404(Control, i); b = h.body()
+    r = risk_eng.control_test_result(b["sample_size"], b["exceptions"], b.get("tolerable_exceptions", 0))
+    c.sample_size, c.exceptions, c.effectiveness = r["sample_size"], r["exceptions"], r["conclusion"]; h.db.commit(); h.audit("control_tested", "control", c.id, r); return row(r)
+
+# ---------------------------------------------------------------- datasets & documents
+def _save_file(h, client_id, engagement_id, filename, data, by_client=False, request_id=None):
+    st = h.app_ctx["settings"]
+    if len(data) > st.max_upload_mb * 1024 * 1024: raise HttpError(413, "file too large")
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in (".xlsx", ".xlsm", ".csv", ".txt", ".pdf", ".docx", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".xml"):
+        raise HttpError(400, "file type not allowed")
+    digest = docs.sha256(data)
+    dup = h.q(Document).filter(Document.sha256 == digest, Document.client_id == client_id).first()
+    text, note = docs.extract_text(data, filename)
+    os.makedirs(st.doc_dir, exist_ok=True)
+    d = Document(id=uid(), tenant_id=h.user.tenant_id, client_id=client_id, engagement_id=engagement_id, filename=os.path.basename(filename), mime=ext, size=len(data), sha256=digest,
+                 doc_class=docs.classify(filename, text), uploaded_by=h.user.id, by_client=by_client, request_id=request_id, extracted_text=text[:200000], extraction_note=note)
+    d.storage_path = os.path.join(st.doc_dir, d.id + ".enc")
+    with open(d.storage_path, "wb") as f: f.write(sec.fernet(st.secret_key).encrypt(data))
+    h.db.add(d); h.db.commit(); h.audit("document_uploaded", "document", d.id, {"sha256": digest, "client_id": client_id, "duplicate_of": dup.id if dup else None})
+    return d, dup
+
+@route("POST", "/api/documents")
+def doc_upload(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    b = h.body()
+    if h.user.role == "client_user":
+        h.need("portal.access"); cid = h.user.client_id
+    else:
+        h.need("docs.write"); cid = b.get("client_id"); h.client_ok(cid)
+    data = base64.b64decode(b["content_b64"])
+    d, dup = _save_file(h, cid, b.get("engagement_id"), b["filename"], data, by_client=h.user.role == "client_user", request_id=b.get("request_id"))
+    return {**row(d), "extracted_text": (d.extracted_text or "")[:500], "duplicate_of": dup.id if dup else None}
+
+@route("GET", "/api/documents")
+def doc_list(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    if h.user.role == "client_user": h.need("portal.access")
+    else: h.need("docs.read")
+    q = h.q(Document)
+    if h.get_argument("client_id", None): q = q.filter(Document.client_id == h.get_argument("client_id"))
+    return [{k: v for k, v in row(d).items() if k != "extracted_text"} for d in q.order_by(Document.created_at.desc()).all()]
+
+@route("GET", "/api/documents/([0-9a-f]+)/download")
+def doc_dl(h, i):
+    if not h.user: raise HttpError(401, "authentication required")
+    h.need("portal.access" if h.user.role == "client_user" else "docs.read")
+    d = h.get_or_404(Document, i); h.audit("document_downloaded", "document", d.id)
+    data = sec.fernet(h.app_ctx["settings"].secret_key).decrypt(open(d.storage_path, "rb").read())
+    h.set_header("Content-Type", "application/octet-stream"); h.set_header("Content-Disposition", f'attachment; filename="{d.filename}"'); h.write(data)
+
+@route("POST", "/api/datasets/import")
+def ds_import(h):
+    h.need("datasets.write"); b = h.body(); c = h.client_ok(b.get("client_id"))
+    data = base64.b64decode(b["content_b64"]); filename = b["filename"]
+    d, dup = _save_file(h, c.id, b.get("engagement_id"), filename, data)
+    p = docs.parse_trial_balance(data, filename); v = docs.validate_rows(p["rows"])
+    fp = docs.dataset_fingerprint(p["rows"])
+    same = [x for x in h.q(Dataset).filter(Dataset.client_id == c.id).all() if (x.validation or {}).get("fingerprint") == fp]
+    issues = p["issues"] + v["issues"]
+    if same: issues.append({"severity": "warning", "issue": f"identical content already imported as dataset {same[0].id}"})
+    if dup: issues.append({"severity": "warning", "issue": f"identical file already uploaded as document {dup.id}"})
+    ds = Dataset(tenant_id=h.user.tenant_id, client_id=c.id, period_label=b.get("period_label"), period_end=b.get("period_end"), currency=b.get("currency", c.currency), document_id=d.id,
+                 created_by=h.user.id, validation={"summary": v["summary"], "issues": issues, "has_errors": v["has_errors"], "fingerprint": fp})
+    h.db.add(ds); h.db.flush()
+    for r in p["rows"]:
+        h.db.add(DatasetLine(dataset_id=ds.id, tenant_id=ds.tenant_id, source_document_id=d.id, **r))
+    h.db.commit(); h.audit("dataset_imported", "dataset", ds.id, {"rows": len(p["rows"])}); return {**row(ds), "rows": len(p["rows"])}
+
+@route("GET", "/api/datasets")
+def ds_list(h):
+    h.need("datasets.read"); q = h.q(Dataset)
+    if h.get_argument("client_id", None): q = q.filter(Dataset.client_id == h.get_argument("client_id"))
+    if h.get_argument("status", None): q = q.filter(Dataset.status == h.get_argument("status"))
+    return [row(d) for d in q.order_by(Dataset.period_end).all()]
+
+@route("GET", "/api/datasets/([0-9a-f]+)")
+def ds_get(h, i):
+    h.need("datasets.read"); ds = h.get_or_404(Dataset, i)
+    return {**row(ds), "lines": [row(l) for l in h.db.query(DatasetLine).filter_by(dataset_id=i, tenant_id=ds.tenant_id).all()]}
+
+@route("PUT", "/api/datasets/([0-9a-f]+)/lines/([0-9a-f]+)")
+def ds_line(h, i, lid):
+    h.need("datasets.write"); ds = h.get_or_404(Dataset, i)
+    if ds.status == "approved": raise HttpError(409, "approved data is locked")
+    l = h.db.query(DatasetLine).filter_by(id=lid, dataset_id=i, tenant_id=ds.tenant_id).first()
+    cat = h.body().get("category")
+    if not l or cat not in ac.CATEGORIES: raise HttpError(400, "invalid line or category")
+    l.category, l.mapping_confidence = cat, "reviewed"; h.db.commit(); h.audit("mapping_changed", "dataset_line", lid, {"category": cat}); return row(l)
+
+@route("POST", "/api/datasets/([0-9a-f]+)/approve")
+def ds_approve(h, i):
+    h.need("datasets.approve"); ds = h.get_or_404(Dataset, i)
+    if ds.created_by == h.user.id: raise HttpError(409, "four-eyes rule: the importer cannot approve their own data")
+    if (ds.validation or {}).get("has_errors"): raise HttpError(409, "validation errors must be fixed before approval")
+    ds.status, ds.approved_by = "approved", h.user.id; h.db.commit(); h.audit("dataset_approved", "dataset", ds.id); return row(ds)
+
+@route("GET", "/api/datasets/([0-9a-f]+)/trace")
+def ds_trace(h, i):
+    h.need("datasets.read"); ds = h.get_or_404(Dataset, i)
+    d = h.db.get(Document, ds.document_id)
+    return [{"account": l.code, "name": l.name, "debit": l.debit, "credit": l.credit, "document": d.filename if d else None, "document_id": l.source_document_id, "sheet": l.source_sheet, "row": l.source_row}
+            for l in h.db.query(DatasetLine).filter_by(dataset_id=i, tenant_id=ds.tenant_id).all()]
+
+# ---------------------------------------------------------------- audit workpapers
+@route("GET", "/api/workpaper-templates")
+def wp_tpl(h):
+    h.need("audit.read"); return [{"kind": k, "title_en": v[0], "title_ar": v[1], "objective": v[2], "procedures": v[3]} for k, v in audit_eng.TEMPLATES.items()]
+
+@route("POST", "/api/workpapers")
+def wp_new(h):
+    h.need("audit.write"); b = h.body(); e = h.get_or_404(Engagement, b["engagement_id"])
+    data = audit_eng.new_workpaper(b["kind"], b.get("account_balance", 0))
+    w = Workpaper(tenant_id=h.user.tenant_id, engagement_id=e.id, kind=b["kind"], data=data); h.db.add(w); h.db.commit(); h.audit("workpaper_created", "workpaper", w.id); return row(w)
+
+@route("GET", "/api/workpapers")
+def wp_list(h):
+    h.need("audit.read"); q = h.q(Workpaper)
+    if h.get_argument("engagement_id", None): q = q.filter(Workpaper.engagement_id == h.get_argument("engagement_id"))
+    return [row(w) for w in q.all()]
+
+@route("PUT", "/api/workpapers/([0-9a-f]+)")
+def wp_put(h, i):
+    h.need("audit.write"); w = h.get_or_404(Workpaper, i)
+    if w.status in ("reviewed", "approved"): raise HttpError(409, "reviewed working papers are locked; return to draft first")
+    b = h.body(); data = dict(w.data)
+    for k in ("account_balance", "audit_objective", "audit_procedure", "evidence", "sample_selection", "test_results", "exceptions", "conclusion"):
+        if k in b: data[k] = b[k]
+    w.data = data; h.db.commit(); h.audit("workpaper_updated", "workpaper", w.id); return row(w)
+
+@route("POST", "/api/workpapers/([0-9a-f]+)/advance")
+def wp_adv(h, i):
+    w = h.get_or_404(Workpaper, i); to = h.body().get("to")
+    h.need("audit.review" if to in ("reviewed", "approved") else "audit.write")
+    data = audit_eng.advance(dict(w.data), to, h.user.id, date.today().isoformat())
+    w.data, w.status = data, data["status"]; h.db.commit(); h.audit("workpaper_" + to, "workpaper", w.id); return row(w)
+
+@route("GET", "/api/engagements/([0-9a-f]+)/completion")
+def eng_completion(h, i):
+    h.need("audit.read"); h.get_or_404(Engagement, i)
+    return audit_eng.completion_check([{"kind": w.kind, "status": w.status} for w in h.q(Workpaper).filter(Workpaper.engagement_id == i)])
+
+# ---------------------------------------------------------------- calculators & saved models
+@route("GET", "/api/calc")
+def calc_cat(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    return calcs.catalog()
+
+@route("GET", "/api/calc/([a-z0-9_]+)/schema")
+def calc_schema(h, k):
+    if not h.user: raise HttpError(401, "authentication required")
+    if k not in calcs.REG: raise HttpError(404, "unknown calculator")
+    return calcs.schema(k)
+
+@route("POST", "/api/calc/([a-z0-9_]+)")
+def calc_run(h, k):
+    h.need("calc.use")
+    if k not in calcs.REG: raise HttpError(404, "unknown calculator")
+    b = h.body(); out = calcs.run(k, b.get("inputs", {}), Ctx(h.db, h.user)); h.audit("calc_run", "calc", k); return out
+
+@route("POST", "/api/models")
+def model_save(h):
+    h.need("models.write"); b = h.body(); h.client_ok(b.get("client_id"))
+    if b["kind"] not in calcs.REG: raise HttpError(400, "unknown kind")
+    out = calcs.run(b["kind"], b["inputs"], Ctx(h.db, h.user))  # recomputed server side: stored output always matches inputs
+    m = ModelRun(tenant_id=h.user.tenant_id, client_id=b["client_id"], engagement_id=b.get("engagement_id"), kind=b["kind"], name=b.get("name") or b["kind"], inputs=b["inputs"],
+                 outputs=out, trace=out["trace"], created_by=h.user.id)
+    h.db.add(m); h.db.commit(); h.audit("model_saved", "model", m.id, {"kind": m.kind}); return row(m)
+
+@route("GET", "/api/models")
+def model_list(h):
+    h.need("models.read"); q = h.q(ModelRun)
+    for k in ("client_id", "kind"):
+        if h.get_argument(k, None): q = q.filter(getattr(ModelRun, k) == h.get_argument(k))
+    return [{**{k: v for k, v in row(m).items() if k != "outputs"}, "summary": (m.outputs or {}).get("result", {}).get("summary")} for m in q.order_by(ModelRun.created_at.desc()).all()]
+
+@route("GET", "/api/models/([0-9a-f]+)")
+def model_get(h, i):
+    h.need("models.read"); return row(h.get_or_404(ModelRun, i))
+
+@route("POST", "/api/models/([0-9a-f]+)/approve")
+def model_approve(h, i):
+    h.need("models.approve"); m = h.get_or_404(ModelRun, i)
+    if m.created_by == h.user.id: raise HttpError(409, "four-eyes rule: the preparer cannot approve their own model")
+    m.status, m.approved_by = "approved", h.user.id; h.db.commit(); h.audit("model_approved", "model", m.id); return row(m)
+
+@route("GET", "/api/ifrs")
+def ifrs_cat(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    return {"disclaimer": ifrs.DISCLAIMER, "standards": list(ifrs.CATALOG.values())}
+
+@route("GET", "/api/tax/rates")
+def tax_rates(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    return {"rates": tax.RATES, "verification": tax.RATES_VERIFICATION, "checklist": tax.COMPLIANCE_CHECKLIST}
+
+# ---------------------------------------------------------------- dashboard
+def _periods_for(h, client_id, dfrom, dto):
+    q = h.q(Dataset).filter(Dataset.status == "approved")
+    if client_id: q = q.filter(Dataset.client_id == client_id)
+    if dfrom: q = q.filter(Dataset.period_end >= dfrom)
+    if dto: q = q.filter(Dataset.period_end <= dto)
+    out = []
+    for ds in q.order_by(Dataset.period_end).all():
+        lines = [{"code": l.code, "name": l.name, "debit": l.debit, "credit": l.credit, "category": l.category} for l in h.db.query(DatasetLine).filter_by(dataset_id=ds.id, tenant_id=ds.tenant_id)]
+        out.append((ds, ac.statements(lines)))
+    return out
+
+@route("GET", "/api/dashboard")
+def dashboard(h):
+    h.need("dashboard.read"); cid = h.get_argument("client_id", None); dfrom, dto = h.get_argument("from", None), h.get_argument("to", None)
+    cq = h.q(Client); eq = h.q(Engagement)
+    if cid: eq = eq.filter(Engagement.client_id == cid)
+    engs = eq.all()
+    reqs = h.q(InfoRequest).filter(InfoRequest.status.in_(["open", "needs_more"]))
+    if cid: reqs = reqs.filter(InfoRequest.client_id == cid)
+    pend = h.q(Workpaper).filter(Workpaper.status.in_(["prepared", "reviewed"])).count()
+    kp = {"total_clients": cq.count() if not cid else 1, "active_engagements": sum(1 for e in engs if e.status != "completed"), "completed_engagements": sum(1 for e in engs if e.status == "completed"),
+          "pending_reviews": pend + h.q(Dataset).filter(Dataset.status == "pending_review").count(), "advisory_projects": sum(1 for e in engs if e.type != "audit"),
+          "reports_generated": h.q(Deliverable).count(), "outstanding_requests": reqs.count(), "high_risk_engagements": sum(1 for e in engs if e.risk_level == "high" and e.status != "completed")}
+    pers = _periods_for(h, cid, dfrom, dto)
+    agg = {}
+    for ds, st in pers:
+        a = agg.setdefault(ds.period_end[:4] if ds.period_end else ds.period_label, {k: Decimal(0) for k in ("revenue", "gross_profit", "ebitda", "net_income", "cash", "current_assets", "current_liabilities", "receivables", "inventory", "payables")})
+        i, b = st["income"], st["balance_sheet"]
+        for k in ("revenue", "gross_profit", "ebitda", "net_income"): a[k] += i[k]
+        for k in ("cash", "current_assets", "current_liabilities", "receivables", "inventory", "payables"): a[k] += b[k]
+    fin = []
+    keys = sorted(agg); prev_cash = None
+    for k in keys:
+        a = agg[k]; wc = a["current_assets"] - a["current_liabilities"]
+        fin.append({"period": k, **{x: q2(a[x]) for x in ("revenue", "gross_profit", "ebitda", "net_income", "cash")}, "working_capital": q2(wc),
+                    "current_ratio": None if a["current_liabilities"] == 0 else (a["current_assets"] / a["current_liabilities"]).quantize(Decimal("0.01")),
+                    "net_margin_pct": None if a["revenue"] == 0 else (a["net_income"] / a["revenue"] * 100).quantize(Decimal("0.1")),
+                    "net_cash_change": None if prev_cash is None else q2(a["cash"] - prev_cash)}); prev_cash = a["cash"]
+    mon = [{"id": e.id, "client_id": e.client_id, "title": e.title, "status": e.status, "progress": e.progress, "due_date": e.due_date, "risk_level": e.risk_level, "team": e.team,
+            "review": "pending" if e.status == "review" else "-"} for e in engs]
+    outd = [{"client_id": r.client_id, "title": r.title, "due_date": r.due_date, "status": r.status} for r in reqs.all()]
+    return {"kpis": kp, "financial": fin, "engagements": mon, "outstanding_documents": outd, "filters": {"client_id": cid, "from": dfrom, "to": dto},
+            "data_basis": "approved trial balances only" if fin else "no approved trial balances in the selected range"}
+
+# ---------------------------------------------------------------- AI
+@route("POST", "/api/ai/analyze")
+def ai_run(h):
+    h.need("ai.use"); b = h.body(); c = h.client_ok(b.get("client_id"))
+    sets = []
+    for ds in h.q(Dataset).filter(Dataset.client_id == c.id, Dataset.status == "approved").all():
+        sets.append((ds, h.db.query(DatasetLine).filter_by(dataset_id=ds.id, tenant_id=ds.tenant_id).all()))
+    out = ai.analyze(b.get("kind", "explain_statements"), sets); h.audit("ai_analysis", "client", c.id, {"kind": out["kind"], "findings": len(out["findings"])}); return out
+
+@route("GET", "/api/ai/kinds")
+def ai_kinds(h):
+    h.need("ai.use"); return ai.KINDS
+
+# ---------------------------------------------------------------- reports & portal
+@route("GET", "/api/report-kinds")
+def rep_kinds(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    return [{"kind": k, "title_en": v[0], "title_ar": v[1]} for k, v in reports.KINDS.items()]
+
+@route("POST", "/api/reports")
+def rep_new(h):
+    h.need("reports.generate"); b = h.body(); c = h.client_ok(b.get("client_id")); kind = b.get("kind"); lang = b.get("lang", "ar")
+    if kind not in reports.KINDS or lang not in ("ar", "en"): raise HttpError(400, "invalid kind or language")
+    eng = h.get_or_404(Engagement, b["engagement_id"]) if b.get("engagement_id") else None
+    sets = [(ds, h.db.query(DatasetLine).filter_by(dataset_id=ds.id, tenant_id=ds.tenant_id).all()) for ds in h.q(Dataset).filter(Dataset.client_id == c.id, Dataset.status == "approved").all()]
+    models = h.q(ModelRun).filter(ModelRun.client_id == c.id).all()
+    wps = h.q(Workpaper).filter(Workpaper.engagement_id == eng.id).all() if eng else []
+    fl = h.q(Finding).filter(Finding.engagement_id == eng.id).all() if eng else []
+    rk = h.q(Risk).filter(Risk.client_id == c.id).all()
+    d = reports.build(h.db, kind, c, eng, lang, sets, models, wps, fl, rk, demo=bool(c.is_demo))
+    dl = Deliverable(tenant_id=h.user.tenant_id, client_id=c.id, engagement_id=eng.id if eng else None, title=f"{d['title']} - {d['client']}", report_kind=kind, lang=lang, created_by=h.user.id)
+    h.db.add(dl); h.db.flush()
+    base = os.path.join(h.app_ctx["settings"].data_dir, f"reports_{h.app_ctx['settings'].env}"); os.makedirs(base, exist_ok=True)
+    files = {}
+    for fmt_ in b.get("formats", ["pdf", "docx", "xlsx"]):
+        p = os.path.join(base, f"{dl.id}.{fmt_}")
+        {"pdf": reports.render_pdf, "docx": reports.render_docx, "xlsx": reports.render_xlsx}[fmt_](d, p); files[fmt_] = p
+    dl.files = files; h.db.commit(); h.audit("report_generated", "deliverable", dl.id, {"kind": kind, "lang": lang}); return row(dl)
+
+@route("GET", "/api/deliverables")
+def dl_list(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    h.need("portal.access" if h.user.role == "client_user" else "reports.read")
+    q = h.q(Deliverable)
+    if h.user.role == "client_user": q = q.filter(Deliverable.status == "approved")
+    if h.get_argument("client_id", None): q = q.filter(Deliverable.client_id == h.get_argument("client_id"))
+    return [row(d) for d in q.order_by(Deliverable.created_at.desc()).all()]
+
+@route("POST", "/api/deliverables/([0-9a-f]+)/approve")
+def dl_approve(h, i):
+    h.need("reports.approve"); d = h.get_or_404(Deliverable, i)
+    if d.created_by == h.user.id: raise HttpError(409, "four-eyes rule: the preparer cannot approve their own deliverable")
+    d.status, d.approved_by = "approved", h.user.id; h.db.commit(); h.audit("deliverable_approved", "deliverable", d.id); return row(d)
+
+@route("GET", r"/api/deliverables/([0-9a-f]+)/file/(pdf|docx|xlsx)")
+def dl_file(h, i, fmt_):
+    if not h.user: raise HttpError(401, "authentication required")
+    h.need("portal.access" if h.user.role == "client_user" else "reports.read")
+    d = h.get_or_404(Deliverable, i)
+    if h.user.role == "client_user" and d.status != "approved": raise HttpError(404, "not found")
+    p = (d.files or {}).get(fmt_)
+    if not p or not os.path.exists(p): raise HttpError(404, "file not found")
+    h.audit("deliverable_downloaded", "deliverable", d.id, {"fmt": fmt_})
+    h.set_header("Content-Type", {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[fmt_])
+    h.set_header("Content-Disposition", f'attachment; filename="finexis_{d.report_kind}.{fmt_}"'); h.write(open(p, "rb").read())
+
+@route("GET", "/api/portal/summary")
+def portal(h):
+    h.need("portal.access"); cid = h.user.client_id; c = h.client_ok(cid)
+    engs = h.q(Engagement).filter(Engagement.client_id == cid).all()
+    return {"client": {"name_en": c.name_en, "name_ar": c.name_ar}, "engagements": [{"id": e.id, "title": e.title, "status": e.status, "progress": e.progress, "due_date": e.due_date} for e in engs],
+            "requests": [row(r) for r in h.q(InfoRequest).filter(InfoRequest.client_id == cid).all()], "deliverables": [row(d) for d in h.q(Deliverable).filter(Deliverable.client_id == cid, Deliverable.status == "approved").all()]}
+
+@route("POST", "/api/requests/([0-9a-f]+)/respond")
+def req_respond(h, i):
+    h.need("portal.access"); r = h.get_or_404(InfoRequest, i); b = h.body()
+    if r.status == "accepted": raise HttpError(409, "request already accepted")
+    r.response = b.get("response"); r.status = "submitted"
+    if b.get("document_id"):
+        d = h.get_or_404(Document, b["document_id"]); r.document_id = d.id
+    h.db.commit(); h.audit("request_responded", "request", r.id); return row(r)
+
+@route("POST", "/api/requests/([0-9a-f]+)/review")
+def req_review(h, i):
+    h.need("requests.write"); r = h.get_or_404(InfoRequest, i); b = h.body()
+    if b.get("decision") not in ("accepted", "needs_more"): raise HttpError(400, "decision must be accepted or needs_more")
+    r.status, r.reviewer_note = b["decision"], b.get("note"); h.db.commit(); h.audit("request_reviewed", "request", r.id, {"decision": r.status}); return row(r)
+
+# ---------------------------------------------------------------- governance
+@route("GET", "/api/auditlog")
+def alog(h):
+    h.need("auditlog.read")
+    return [row(r) for r in h.db.query(AuditLog).filter_by(tenant_id=h.user.tenant_id).order_by(AuditLog.id.desc()).limit(int(h.get_argument("limit", "200"))).all()]
+
+@route("GET", "/api/auditlog/verify")
+def alog_v(h):
+    h.need("auditlog.read"); return sec.verify_log(h.db, h.user.tenant_id)
+
+@route("POST", "/api/backup")
+def backup(h):
+    h.need("backup.run")
+    from .backup import make_backup
+    path = make_backup(h.app_ctx["settings"]); h.audit("backup_created", detail={"file": os.path.basename(path)}); return {"file": path}
+
+@route("GET", "/api/health")
+def health(h):
+    return {"status": "ok", "version": __version__, "env": h.app_ctx["settings"].env}
+
+class Index(tornado.web.StaticFileHandler):
+    def set_extra_headers(self, path):
+        self.set_header("Cache-Control", "no-cache")
+        self.set_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
+
+def make_app(settings=None):
+    from .migrate import migrate
+    settings = settings or Settings()
+    engine = make_engine(settings.database_url); migrate(engine)
+    ctx = {"settings": settings, "engine": engine, "Session": make_sessionmaker(engine)}
+    fe = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend")
+    app = tornado.web.Application([(r"(/api/.*)", Api, {"app_ctx": ctx}), (r"/()", Index, {"path": fe, "default_filename": "index.html"}), (r"/(.*)", Index, {"path": fe})],
+                                  max_body_size=settings.max_upload_mb * 1400000 + 100000)
+    app.ctx = ctx
+    return app
+
+def main():
+    s = Settings(); app = make_app(s); app.listen(s.port, s.host)
+    print(f"FINEXIS {__version__} [{s.env}] listening on http://{s.host}:{s.port}"); tornado.ioloop.IOLoop.current().start()
+
+if __name__ == "__main__":
+    main()

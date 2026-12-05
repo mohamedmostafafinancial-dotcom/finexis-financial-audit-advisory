@@ -56,7 +56,8 @@ def parse_trial_balance(data, filename):
             name = r[cols["name"]] if cols["name"] < len(r) else None
             if name in (None, "") and all(c in (None, "") for c in r):
                 continue
-            if str(name or "").strip().lower() in ("total", "totals", "الإجمالي", "المجموع"):
+            code0 = r[cols["code"]] if cols.get("code") is not None and cols["code"] < len(r) else None
+            if str(name or "").strip().lower() in ("total", "totals", "الإجمالي", "المجموع") or str(code0 or "").strip().lower() in ("total", "totals", "الإجمالي", "المجموع"):
                 continue
             try:
                 if "debit" in cols:
