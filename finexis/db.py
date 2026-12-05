@@ -110,6 +110,7 @@ class Engagement(Base):
     number = Column(String(30), index=True); service_category = Column(String(40)); partner_id = Column(String(32)); manager_id = Column(String(32))
     start_date = Column(String(10)); end_date = Column(String(10)); scope = Column(Text); contract_value = Column(Money)
     materiality = Column(Money); performance_materiality = Column(Money); deliverables = Column(JSONText); deadlines = Column(JSONText); archived = Column(Boolean, default=False)
+    locked = Column(Boolean, default=False)                  # v1.2.0: final lock after completion; edits and reopening blocked without unlock event
     created_at = Column(String(32), default=lambda: now().isoformat())
 
 class Dataset(Base):
@@ -368,6 +369,58 @@ class SchemaMigration(Base):
     __tablename__ = "schema_migrations"
     version = Column(String(40), primary_key=True)
     applied_at = Column(String(32))
+
+# ---------------------------------------------------------------- v1.2.0 production-readiness models
+class BackupRecord(Base):
+    """One row per backup operation (manual or scheduled, success or failure)."""
+    __tablename__ = "backup_records"
+    id = Column(String(32), primary_key=True, default=uid)
+    created_at = Column(String(32), default=lambda: now().isoformat(), index=True)
+    created_by = Column(String(64))                            # user id, "scheduler" or "system"
+    kind = Column(String(20), default="manual")               # manual | scheduled
+    dialect = Column(String(20))                              # sqlite | postgresql
+    path = Column(String(400)); size = Column(Integer); sha256 = Column(String(64))
+    encrypted = Column(Boolean, default=False)
+    status = Column(String(10), default="ok")                 # ok | failed
+    error = Column(Text)
+
+class LoginAttempt(Base):
+    """Every login attempt (success or failure) for rate limiting and security review."""
+    __tablename__ = "login_attempts"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    ts = Column(String(32), default=lambda: now().isoformat(), index=True)
+    email = Column(String(200), index=True)
+    ip = Column(String(64), index=True)
+    success = Column(Boolean, default=False)
+    tenant_id = Column(String(32))
+
+class SystemSetting(Base):
+    """Server-wide tunables editable from the admin UI (login-protection limits, AI consent, ...)."""
+    __tablename__ = "system_settings"
+    key = Column(String(60), primary_key=True)
+    value = Column(Text)
+    updated_by = Column(String(32)); updated_at = Column(String(32))
+
+class MfaRecoveryCode(Base):
+    """One-time MFA recovery codes, stored as SHA-256 hashes, single use."""
+    __tablename__ = "mfa_recovery_codes"
+    id = Column(String(32), primary_key=True, default=uid)
+    user_id = Column(String(32), ForeignKey("users.id"), nullable=False, index=True)
+    code_hash = Column(String(64), nullable=False)
+    used = Column(Boolean, default=False)
+    created_at = Column(String(32), default=lambda: now().isoformat())
+
+class AiUsage(Base):
+    """AI provider usage log: tokens, cost estimate, status, per request."""
+    __tablename__ = "ai_usage"
+    id = Column(String(32), primary_key=True, default=uid)
+    ts = Column(String(32), default=lambda: now().isoformat(), index=True)
+    tenant_id = Column(String(32), index=True); user_id = Column(String(32))
+    provider = Column(String(40)); kind = Column(String(60))
+    prompt_tokens = Column(Integer); completion_tokens = Column(Integer)
+    cost_usd = Column(Numeric(12, 6))
+    status = Column(String(20), default="ok")                 # ok | offline | error | refused
+    error = Column(Text)
 
 def make_engine(url):
     if url.startswith("sqlite"):

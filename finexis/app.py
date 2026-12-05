@@ -4,10 +4,10 @@ from datetime import timedelta, date
 from decimal import Decimal
 import tornado.ioloop, tornado.web
 from sqlalchemy import func
-from . import __version__, calcs, ai, reports, security as sec, docs
+from . import __version__, calcs, ai, reports, security as sec, docs, loginsec
 from .config import Settings
 from .db import (Base, make_engine, make_sessionmaker, now, uid, Tenant, User, Client, Engagement, Dataset, DatasetLine, Document, Workpaper, Finding,
-                 ModelRun, Risk, Control, InfoRequest, Deliverable, AuditLog, AccountMap)
+                 ModelRun, Risk, Control, InfoRequest, Deliverable, AuditLog, AccountMap, MfaRecoveryCode)
 from .engines import accounting as ac, fsa, audit as audit_eng, risk as risk_eng, ifrs, tax
 from .engines.money import D, q2
 
@@ -108,18 +108,46 @@ class Api(tornado.web.RequestHandler):
         return c
 
 # ---------------------------------------------------------------- auth
+def _client_ip(h):
+    xff = h.request.headers.get("X-Forwarded-For", "")
+    return (xff.split(",")[0].strip() or h.request.remote_ip or "")[:64]
+
 @route("POST", "/api/auth/login")
 def login(h):
     b = h.body(); db = h.db
-    u = db.query(User).filter_by(email=(b.get("email") or "").lower().strip()).first()
-    if u and u.locked_until and u.locked_until > now().isoformat():
-        raise HttpError(423, "account temporarily locked")
-    if not u or not u.active or not sec.verify_password(b.get("password") or "", u.password_hash):
+    email = (b.get("email") or "").lower().strip()
+    ip = _client_ip(h)
+    if loginsec.ip_blocked(db, ip):
+        loginsec.record(db, email, ip, False)
+        sec.log(db, None, None, "login_ip_blocked", detail={"email": email, "ip": ip})
+        raise HttpError(429, "too many failed attempts from this network: try again later")
+    u = db.query(User).filter_by(email=email).first()
+
+    def register_failure():
+        """Every rejected attempt counts toward throttling and lockout, verified password or not."""
         if u:
             u.failed_logins = (u.failed_logins or 0) + 1
-            if u.failed_logins >= 5:
-                u.locked_until = (now() + timedelta(minutes=15)).isoformat(); u.failed_logins = 0
-            db.commit(); sec.log(db, u.tenant_id, u.id, "login_failed")
+            if u.failed_logins >= max(1, loginsec.get_limit(db, "login.max_attempts")):
+                mins = loginsec.lockout_minutes(db, u)
+                u.locked_until = (now() + timedelta(minutes=mins)).isoformat()
+                db.commit(); loginsec.notify_admins_lockout(db, u, ip)
+                sec.log(db, u.tenant_id, u.id, "login_locked", detail={"minutes": mins, "ip": ip})
+            else:
+                db.commit()
+            sec.log(db, u.tenant_id, u.id, "login_failed", detail={"ip": ip})
+            loginsec.record(db, email, ip, False, u.tenant_id)
+        else:
+            loginsec.record(db, email, ip, False)
+
+    if u and u.locked_until and u.locked_until > now().isoformat():
+        loginsec.record(db, email, ip, False, u.tenant_id)
+        raise HttpError(423, "account temporarily locked")
+    wait = loginsec.progressive_wait_seconds(db, email) if email else 0
+    if wait > 0:
+        register_failure()
+        raise HttpError(429, f"too many attempts: wait {wait} seconds", retry_after=wait)
+    if not u or not u.active or not sec.verify_password(b.get("password") or "", u.password_hash):
+        register_failure()
         raise HttpError(401, "invalid credentials")
     s = h.app_ctx["settings"]
     if u.mfa_enabled:
@@ -127,12 +155,20 @@ def login(h):
         if not b.get("otp"):
             raise HttpError(401, "one-time code required", code="mfa_required")
         if not sec.verify_totp(secret, b["otp"]):
-            sec.log(db, u.tenant_id, u.id, "mfa_failed"); raise HttpError(401, "invalid one-time code")
+            # a one-time recovery code also satisfies MFA; each code is single-use
+            digest = hashlib.sha256(str(b["otp"]).strip().lower().encode()).hexdigest()
+            rc = db.query(MfaRecoveryCode).filter_by(user_id=u.id, code_hash=digest, used=False).first()
+            if rc:
+                rc.used = True; db.commit(); sec.log(db, u.tenant_id, u.id, "mfa_recovery_used")
+            else:
+                sec.log(db, u.tenant_id, u.id, "mfa_failed"); loginsec.record(db, email, ip, False, u.tenant_id)
+                raise HttpError(401, "invalid one-time code")
     u.failed_logins = 0; db.commit()
+    loginsec.record(db, email, ip, True, u.tenant_id)
     pending = (u.role in s.require_mfa_roles) and not u.mfa_enabled
     tok = sec.create_session(db, u, s.session_hours, mfa_pending=pending)
-    sec.log(db, u.tenant_id, u.id, "login", detail={"mfa_pending": pending})
-    return {"token": tok, "mfa_setup_required": pending, "user": me_dict(u)}
+    sec.log(db, u.tenant_id, u.id, "login", detail={"mfa_pending": pending, "ip": ip})
+    return {"token": tok, "mfa_setup_required": pending, "user": me_dict(u)}                                                                                                                                                                                       
 
 def me_dict(u):
     return {"id": u.id, "name": u.name, "email": u.email, "role": u.role, "client_id": u.client_id, "mfa_enabled": bool(u.mfa_enabled), "lang": u.lang,
@@ -156,6 +192,17 @@ def mfa_setup(h):
     h.user.mfa_secret_enc = sec.fernet(h.app_ctx["settings"].secret_key).encrypt(secret.encode()).decode(); h.user.mfa_enabled = False; h.db.commit()
     return {"secret": secret, "otpauth_uri": f"otpauth://totp/FINEXIS:{h.user.email}?secret={secret}&issuer=FINEXIS"}
 
+def _issue_recovery_codes(db, user):
+    import secrets as _s
+    db.query(MfaRecoveryCode).filter_by(user_id=user.id).delete()
+    codes = []
+    for _ in range(10):
+        c = f"{_s.token_hex(2)}-{_s.token_hex(2)}"
+        db.add(MfaRecoveryCode(user_id=user.id, code_hash=hashlib.sha256(c.lower().encode()).hexdigest()))
+        codes.append(c)
+    db.commit()
+    return codes
+
 @route("POST", "/api/auth/mfa/confirm")
 def mfa_confirm(h):
     if not h.user or not h.user.mfa_secret_enc: raise HttpError(400, "start MFA setup first")
@@ -163,7 +210,30 @@ def mfa_confirm(h):
     if not sec.verify_totp(secret, h.body().get("otp", "")): raise HttpError(400, "invalid code")
     h.user.mfa_enabled = True
     if h.sess: h.sess.mfa_pending = False
-    h.db.commit(); h.audit("mfa_enabled"); return {"ok": True}
+    h.db.commit(); h.audit("mfa_enabled")
+    codes = _issue_recovery_codes(h.db, h.user)
+    return {"ok": True, "recovery_codes": codes, "recovery_note": "each code works once, in place of the authenticator code; store them safely - they are shown only now"}
+
+@route("POST", "/api/auth/mfa/recovery-codes")
+def mfa_recovery_regen(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    if not h.user.mfa_enabled: raise HttpError(400, "MFA is not enabled")
+    if not sec.verify_password(h.body().get("password", ""), h.user.password_hash): raise HttpError(401, "password incorrect")
+    codes = _issue_recovery_codes(h.db, h.user); h.audit("mfa_recovery_regenerated"); return {"recovery_codes": codes}
+
+@route("POST", "/api/auth/mfa/disable")
+def mfa_disable(h):
+    if not h.user: raise HttpError(401, "authentication required")
+    b = h.body(); target = h.user
+    if b.get("user_id") and b["user_id"] != h.user.id:
+        if h.user.role != "system_admin": raise HttpError(403, "only a system admin can disable MFA for another user")
+        target = h.db.query(User).filter_by(id=b["user_id"], tenant_id=h.user.tenant_id).first()
+        if not target: raise HttpError(404, "user not found")
+    elif not sec.verify_password(b.get("password", ""), h.user.password_hash):
+        raise HttpError(401, "password incorrect")
+    target.mfa_enabled = False; target.mfa_secret_enc = None
+    h.db.query(MfaRecoveryCode).filter_by(user_id=target.id).delete(); h.db.commit()
+    h.audit("mfa_disabled", "user", target.id, {"by": h.user.id}); return {"ok": True}
 
 @route("POST", "/api/auth/password")
 def change_pw(h):
@@ -611,7 +681,53 @@ def alog_v(h):
 def backup(h):
     h.need("backup.run")
     from .backup import make_backup
-    path = make_backup(h.app_ctx["settings"]); h.audit("backup_created", detail={"file": os.path.basename(path)}); return {"file": path}
+    path = make_backup(h.app_ctx["settings"], created_by=h.user.id); h.audit("backup_created", detail={"file": os.path.basename(path)}); return {"file": path}
+
+@route("GET", "/api/backups")
+def backup_list(h):
+    h.need("backup.run")
+    from .backup import backup_history
+    return backup_history(h.app_ctx["settings"])
+
+@route("POST", "/api/backups/verify")
+def backup_verify(h):
+    h.need("backup.run")
+    from .backup import verify_archive
+    p = h.body().get("path")
+    if not p or not os.path.isfile(p): raise HttpError(404, "backup file not found")
+    return verify_archive(h.app_ctx["settings"], p)
+
+@route("POST", "/api/backups/restore")
+def backup_restore(h):
+    if h.user.role != "system_admin": raise HttpError(403, "only a system admin can restore: a restore replaces current data")
+    from .backup import restore_backup
+    p = h.body().get("path")
+    if not p or not os.path.isfile(p): raise HttpError(404, "backup file not found")
+    n = restore_backup(h.app_ctx["settings"], p); h.audit("backup_restored", detail={"file": os.path.basename(p), "files": n})
+    return {"restored_files": n}
+
+@route("GET", "/api/admin/security-settings")
+def sec_settings_get(h):
+    if h.user.role != "system_admin": raise HttpError(403, "system admin only")
+    return loginsec.current_limits(h.db)
+
+@route("PUT", "/api/admin/security-settings")
+def sec_settings_put(h):
+    if h.user.role != "system_admin": raise HttpError(403, "system admin only")
+    b = h.body().get("limits", {})
+    try:
+        loginsec.set_limits(h.db, b, h.user.id)
+    except ValueError as e:
+        raise HttpError(400, str(e))
+    h.audit("security_settings_changed", detail={"keys": sorted(b)})
+    return loginsec.current_limits(h.db)
+
+@route("GET", "/api/admin/login-attempts")
+def login_attempts(h):
+    if h.user.role != "system_admin": raise HttpError(403, "system admin only")
+    from .db import LoginAttempt
+    q = h.db.query(LoginAttempt).order_by(LoginAttempt.id.desc()).limit(int(h.get_argument("limit", "100")))
+    return [{"ts": a.ts, "email": a.email, "ip": a.ip, "success": a.success} for a in q.all()]
 
 @route("GET", "/api/health")
 def health(h):
@@ -639,7 +755,9 @@ def make_app(settings=None):
     return app
 
 def main():
+    from .backup import start_scheduler
     s = Settings(); app = make_app(s); app.listen(s.port, s.host)
+    start_scheduler(app.ctx)
     print(f"FINEXIS {__version__} [{s.env}] listening on http://{s.host}:{s.port}"); tornado.ioloop.IOLoop.current().start()
 
 if __name__ == "__main__":

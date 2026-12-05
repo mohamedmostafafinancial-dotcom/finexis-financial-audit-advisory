@@ -260,15 +260,26 @@ class TestAuditLogAndBackup(Base):
         self.assertFalse(self.api("GET", "/api/auditlog/verify", a)[1]["valid"])
     def test_backup_restore_roundtrip(self):
         out = make_backup(self.settings); self.assertTrue(os.path.exists(out))
-        os.remove(f"{self.tmp}/t.db"); n = restore_backup(self.settings, out); self.assertGreaterEqual(n, 1)
-        import sqlite3; self.assertEqual(sqlite3.connect(f"{self.tmp}/t.db").execute("select count(*) from clients").fetchone()[0], 5)
+        if self.settings.database_url.startswith("sqlite"):
+            os.remove(f"{self.tmp}/t.db"); n = restore_backup(self.settings, out); self.assertGreaterEqual(n, 1)
+            import sqlite3; self.assertEqual(sqlite3.connect(f"{self.tmp}/t.db").execute("select count(*) from clients").fetchone()[0], 5)
+        else:
+            import sqlalchemy as _sa
+            e = _sa.create_engine(self.settings.database_url)
+            with e.begin() as c: c.execute(_sa.text("DROP SCHEMA public CASCADE")); c.execute(_sa.text("CREATE SCHEMA public"))
+            e.dispose()
+            n = restore_backup(self.settings, out); self.assertGreaterEqual(n, 1)
+            e2 = _sa.create_engine(self.settings.database_url)
+            with e2.connect() as c: self.assertEqual(c.execute(_sa.text("select count(*) from clients")).scalar(), 5)
+            e2.dispose()
     def test_backup_tamper_detected(self):
         import tarfile, shutil as sh
+        dbfile = "database.sqlite" if self.settings.database_url.startswith("sqlite") else "database.dump"
         out = make_backup(self.settings); d = tempfile.mkdtemp(); tarfile.open(out).extractall(d, filter="data")
-        open(os.path.join(d, "database.sqlite"), "ab").write(b"x")
+        open(os.path.join(d, dbfile), "ab").write(b"x")
         bad = os.path.join(d, "bad.tar.gz")
         with tarfile.open(bad, "w:gz") as t:
-            for f in ("database.sqlite", "manifest.json"): t.add(os.path.join(d, f), f)
+            for f in (dbfile, "manifest.json"): t.add(os.path.join(d, f), f)
         with self.assertRaises(RuntimeError): restore_backup(self.settings, bad)
         sh.rmtree(d)
     def test_migrations_idempotent(self):
