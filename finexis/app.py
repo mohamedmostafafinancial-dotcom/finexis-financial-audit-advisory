@@ -762,8 +762,10 @@ def backup_restore(h):
     h.admin_only("only a system admin can restore: a restore replaces current data")
     from .backup import restore_backup
     p = _backup_path(h, h.body().get("path"))
-    n = restore_backup(h.app_ctx["settings"], p); h.audit("backup_restored", detail={"file": os.path.basename(p), "files": n})
-    return {"restored_files": n}
+    uid_, tid_ = h.user.id, h.user.tenant_id
+    h.db.rollback(); h.db.close(); h.app_ctx["engine"].dispose()   # release every connection: pg_restore --clean must not wait on this request's own locks
+    n = restore_backup(h.app_ctx["settings"], p)
+    sec.log(h.db, tid_, uid_, "backup_restored", detail={"file": os.path.basename(p), "files": n}); return {"restored_files": n}
 
 @route("GET", "/api/admin/security-settings")
 def sec_settings_get(h):
