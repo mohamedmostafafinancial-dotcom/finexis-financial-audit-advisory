@@ -747,6 +747,23 @@ def ai_status(h):
     from . import ai_provider
     return ai_provider.status(h.db, h.app_ctx["settings"])
 
+@route("GET", "/api/ai/health")
+def ai_health(h):
+    """Provider health check: configured? reachable? Never exposes or logs the API key."""
+    h.need("ai.use")
+    from . import ai_provider
+    p = ai_provider.get_provider(h.app_ctx["settings"])
+    if not p.configured():
+        return {"provider": "offline", "configured": False, "state": "NOT CONFIGURED",
+                "note": "Set AI_PROVIDER/AI_API_KEY/AI_MODEL/AI_BASE_URL (environment or GitHub Secrets) to enable the provider. Rule-based fallback stays available."}
+    try:
+        res = p.complete("Reply with the single word: ok", "health check", h.app_ctx["settings"])
+        ai_provider.log_usage(h.db, h.user.tenant_id, h.user.id, p.name, "health_check", result=res, settings=h.app_ctx["settings"])
+        return {"provider": p.name, "configured": True, "state": "ok", "model": res.get("model")}
+    except Exception as e:
+        ai_provider.log_usage(h.db, h.user.tenant_id, h.user.id, p.name, "health_check", status="error", error=str(e))
+        return {"provider": p.name, "configured": True, "state": "error", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+
 @route("GET", "/api/ai/draft-kinds")
 def ai_draft_kinds(h):
     h.need("ai.use"); return ai.DRAFT_KINDS

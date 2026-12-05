@@ -11,7 +11,10 @@ Design contract:
 - A `page` beyond the last page is a 400 (invalid page number), except when there are no records.
 """
 from sqlalchemy import or_
-from .app import HttpError
+
+def _err(status, msg):
+    from .app import HttpError   # lazy: app imports this module first
+    return HttpError(status, msg)
 
 DEFAULT_PAGE_SIZE = 25
 MAX_PAGE_SIZE = 200
@@ -24,14 +27,14 @@ def params(h):
         page = int(h.get_argument("page", "1"))
         size = int(h.get_argument("page_size", str(DEFAULT_PAGE_SIZE)))
     except (TypeError, ValueError):
-        raise HttpError(400, "page and page_size must be integers")
+        raise _err(400, "page and page_size must be integers")
     if page < 1:
-        raise HttpError(400, "page must be 1 or greater")
+        raise _err(400, "page must be 1 or greater")
     if size < 1 or size > MAX_PAGE_SIZE:
-        raise HttpError(400, f"page_size must be between 1 and {MAX_PAGE_SIZE}")
+        raise _err(400, f"page_size must be between 1 and {MAX_PAGE_SIZE}")
     order = (h.get_argument("order", "asc") or "asc").lower()
     if order not in ("asc", "desc"):
-        raise HttpError(400, "order must be asc or desc")
+        raise _err(400, "order must be asc or desc")
     return page, size, h.get_argument("sort_by", None), order
 
 def search_filter(h, *cols):
@@ -47,14 +50,14 @@ def apply(h, q, sortable, default_sort=None, serializer=None):
     col = default_sort
     if sort_by:
         if sort_by not in sortable:
-            raise HttpError(400, f"sort_by must be one of {sorted(sortable)}")
+            raise _err(400, f"sort_by must be one of {sorted(sortable)}")
         col = sortable[sort_by]
     total = q.order_by(None).count()
     if col is not None:
         q = q.order_by(col.desc() if order == "desc" else col.asc())
     pages = (total + size - 1) // size
     if pages and page > pages:
-        raise HttpError(400, f"page {page} is beyond the last page ({pages})")
+        raise _err(400, f"page {page} is beyond the last page ({pages})")
     items = q.offset((page - 1) * size).limit(size).all()
     ser = serializer or (lambda o: o)
     return {"items": [ser(o) for o in items], "page": page, "page_size": size,

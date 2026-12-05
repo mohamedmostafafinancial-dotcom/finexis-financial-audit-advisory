@@ -198,7 +198,7 @@ class TestMigrationUpgrade(P):
             c.exec_driver_sql("INSERT INTO schema_migrations VALUES ('0001_initial','x')")
             c.exec_driver_sql("INSERT INTO tenants (id,name) VALUES ('t1','Old firm')")
             c.exec_driver_sql("INSERT INTO clients (id,tenant_id,name_en) VALUES ('c1','t1','Old client')")
-        applied = mg.migrate(eng); self.assertEqual(applied, ["0002_practice_management", "0003_production_readiness"])
+        applied = mg.migrate(eng); self.assertEqual(applied, ["0002_practice_management", "0003_production_readiness", "0004_email_password_reset"])
         with eng.begin() as c: self.assertEqual(c.exec_driver_sql("SELECT name_en, risk_rating, archived FROM clients").fetchall()[0][:2], ("Old client", "medium"))
         insp = inspect(eng)
         for t in Base.metadata.sorted_tables:

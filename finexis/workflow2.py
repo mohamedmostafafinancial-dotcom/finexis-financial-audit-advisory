@@ -4,7 +4,7 @@ from datetime import date
 from .app import route, HttpError, row
 from . import security as sec
 from .practice import need_str, need_body, add_event, tenant_user
-from .db import now, Engagement, EngagementStage, WorkingPaper, Finding, AdjustingEntry, Notification, Deliverable
+from .db import now, User, Engagement, EngagementStage, WorkingPaper, Finding, AdjustingEntry, Notification, Deliverable
 
 SENIOR = ("system_admin", "managing_partner", "engagement_partner")
 LEAD = SENIOR + ("audit_manager",)
@@ -105,6 +105,7 @@ def eng_due(h, i):
 
 def run_escalations(h):
     """Notify owners of overdue engagements and stages. Idempotent per day: one notification per (user, text) per day."""
+    from . import emailer
     today = now().isoformat()[:10]; out = []
     existing = {(n.user_id, n.text) for n in h.db.query(Notification).filter(Notification.tenant_id == h.user.tenant_id, Notification.created_at >= today)}
     def push(uid_, text, cid):
@@ -116,7 +117,16 @@ def run_escalations(h):
         for s in h.db.query(EngagementStage).filter(EngagementStage.engagement_id == e.id, EngagementStage.status != "approved"):
             if s.due_date and s.due_date < today:
                 for uid_ in {s.assigned_user_id, s.reviewer_id, e.manager_id}: push(uid_, f"OVERDUE: stage {s.seq} ({s.key}) of {e.number or e.title} was due {s.due_date}", e.client_id)
-    h.db.commit(); return out
+    h.db.commit()
+    # email copy of each overdue notification (dedupe per user per day per text)
+    from .db import User as _U
+    for item in out:
+        u2 = h.db.get(_U, item.get("user_id")) if item.get("user_id") else None
+        if u2:
+            emailer.notify(h, "task_overdue", user_id=u2.id, to_email=u2.email, to_name=u2.name,
+                           context={"Task": item.get("text", "")[:200]},
+                           dedupe_key="overdue:" + item["user_id"] + ":" + now().isoformat()[:10] + ":" + item.get("text", "")[:60])
+    return out
 
 @route("POST", r"/api/engagements/([0-9a-f]+)/complete")
 def eng_complete(h, i):
@@ -131,7 +141,12 @@ def eng_complete(h, i):
     if not chk["ready"]: raise HttpError(409, "completion checklist is not satisfied: " + "; ".join(x["detail"] for x in chk["items"] if not x["ok"]))
     e.status = "completed"; e.progress = 100; h.db.commit()
     add_event(h, "engagement", e.id, "completed", reason=b.get("reason"))
-    for uid_ in {e.partner_id, e.manager_id} - {None, h.user.id}: _notify(h, uid_, f"Engagement {e.number or e.title} marked completed", e.client_id)
+    from . import emailer
+    for uid_ in {e.partner_id, e.manager_id} - {None, h.user.id}:
+        _notify(h, uid_, f"Engagement {e.number or e.title} marked completed", e.client_id)
+        u2 = h.db.get(User, uid_)
+        if u2: emailer.notify(h, "engagement_completed", user_id=uid_, to_email=u2.email, to_name=u2.name,
+                              context={"Engagement": e.number or e.title}, dedupe_key="eng_completed:" + e.id + ":" + uid_)
     h.db.commit(); return row(e)
 
 @route("POST", r"/api/engagements/([0-9a-f]+)/cancel")

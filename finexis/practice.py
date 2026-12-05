@@ -215,6 +215,11 @@ def eng_new(h):
     h.db.add(e); h.db.commit(); h.audit("engagements_created", "engagements", e.id, {"number": num, "category": d["service_category"]})
     if d["service_category"] in ("external_audit",):
         init_stages(h, e)
+    from . import emailer
+    for uid_ in {e.partner_id, e.manager_id} - {None}:
+        u2 = h.db.get(User, uid_)
+        if u2: emailer.notify(h, "engagement_created", user_id=uid_, to_email=u2.email, to_name=u2.name,
+                              context={"Engagement": e.number or e.title, "Client": c.name_en}, dedupe_key="eng_new:" + e.id + ":" + uid_)
     return row(e)
 
 @route_first("PUT", r"/api/engagements/([0-9a-f]+)")
@@ -320,7 +325,16 @@ def stage_put(h, i):
         if b["due_date"] and not re.match(r"^\d{4}-\d{2}-\d{2}$", b["due_date"]): raise HttpError(400, "due_date must be YYYY-MM-DD")
         s.due_date = b["due_date"] or None
     if s.assigned_user_id and s.assigned_user_id == s.reviewer_id: raise HttpError(400, "assigned user and reviewer must be different people")
-    s.updated_at = ts_now(); h.db.commit(); h.audit("stage_updated", "stage", s.id, {k: b[k] for k in b if k in ("assigned_user_id", "reviewer_id", "due_date")}); return stage_row(h, s, user_names(h))
+    s.updated_at = ts_now(); h.db.commit(); h.audit("stage_updated", "stage", s.id, {k: b[k] for k in b if k in ("assigned_user_id", "reviewer_id", "due_date")})
+    from . import emailer
+    e2 = h.db.get(Engagement, s.engagement_id)
+    for k, ev in (("assigned_user_id", "staff_assigned"), ("reviewer_id", "reviewer_assigned")):
+        if b.get(k):
+            u2 = h.db.get(User, b[k])
+            if u2 and u2.id != h.user.id:
+                emailer.notify(h, ev, user_id=u2.id, to_email=u2.email, to_name=u2.name,
+                               context={"Engagement": e2.number if e2 else "", "Stage": s.key}, dedupe_key=ev + ":" + s.id + ":" + u2.id)
+    return stage_row(h, s, user_names(h))
 
 def stage_gate(h, e, s):
     """Real preconditions linking a stage to the data it depends on. Returns an error message or None."""
@@ -416,7 +430,15 @@ def comment_new(h):
     h.need("audit.review" if kind == "review_note" else "audit.write")
     obj = h.get_or_404(ENTITY_MODEL[et], eid)
     c = Comment(tenant_id=h.user.tenant_id, entity_type=et, entity_id=obj.id, kind=kind, user_id=h.user.id, body=need_str(b, "body")); h.db.add(c); h.db.commit()
-    h.audit("comment_added", et, obj.id, {"kind": kind}); return row(c)
+    h.audit("comment_added", et, obj.id, {"kind": kind})
+    if kind == "review_note":
+        from . import emailer
+        target = getattr(obj, "preparer_id", None) or getattr(obj, "assigned_user_id", None)
+        u2 = h.db.get(User, target) if target else None
+        if u2 and u2.id != h.user.id:
+            emailer.notify(h, "review_note", user_id=u2.id, to_email=u2.email, to_name=u2.name,
+                           context={"Entity": et, "Note": (c.body or "")[:200]}, dedupe_key="review_note:" + c.id)
+    return row(c)
 
 @route("GET", "/api/comments")
 def comment_list(h):
@@ -594,6 +616,16 @@ def wp_action(h, i):
     else:
         raise HttpError(400, "action must be submit, review, return, reject or reopen")
     w.updated_at = ts_now(); h.db.commit(); add_event(h, "working_paper", w.id, act, level=(w.approval_level or None), reason=reason, version=w.version)
+    from . import emailer
+    ev = {"submit": "wp_submitted", "review": "wp_approved", "return": "wp_returned", "reject": "wp_rejected"}.get(act)
+    if ev:
+        targets = {w.reviewer_id} if act == "submit" else {w.preparer_id}
+        if act == "review" and w.status != "approved": targets = set()
+        for uid_ in targets - {None, h.user.id}:
+            u2 = h.db.get(User, uid_)
+            if u2: emailer.notify(h, ev, user_id=uid_, to_email=u2.email, to_name=u2.name,
+                                  context={"Working paper": w.number or w.title, "Status": w.status, "Reason": reason},
+                                  dedupe_key=ev + ":" + w.id + ":" + str(w.version) + ":" + uid_)
     return wp_row(h, w)
 
 # ====================================================================== evidence management
