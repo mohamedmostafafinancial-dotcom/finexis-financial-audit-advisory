@@ -79,7 +79,7 @@ function pagedTable(path, cols, opts){
     h("button",{class:"alt",disabled:r.has_next?null:"",on:{click:()=>{st.page++;load()}}},t("next")));
    const rows=r.items;
    const tbl=rows&&rows.length?h("table",{},h("tr",{},cols.map(c=>h("th",c.sort?{style:"cursor:pointer",on:{click:()=>{st.sort=c.sort;st.order=st.order==="asc"?"desc":"asc";load()}}}:null,c.label||c.key))),rows.map(rw=>h("tr",{},cols.map(c=>h("td",{class:/^-?[\d.,]+$/.test(String(rw[c.key]))?"num":""},c.render?c.render(rw):fmt(rw[c.key])))))):h("p",{},t("none"));
-   body.replaceChildren(tbl)}catch(e){body.replaceChildren(h("p",{class:"err"},e.message))}};
+   body.replaceChildren(tbl)}catch(e){body.replaceChildren(h("p",{class:"tag"},"\u26a0 "+e.message))}};
  let deb=null;q.addEventListener("input",()=>{clearTimeout(deb);deb=setTimeout(()=>{st.q=q.value;st.page=1;load()},400)});
  size.addEventListener("change",()=>{st.size=+size.value;st.page=1;load()});
  box.append(h("div",{class:"bar"},q,size,nav),body);load();

@@ -26,7 +26,8 @@ const check=(n,ok,d)=>{results.push({n,ok:!!ok,d});console.log((ok?"PASS ":"FAIL
  check("dashboard has SVG charts from approved data",await waitFor("document.querySelectorAll('svg rect').length>0"));
  await shot("dashboard_ar");
  const sections=await ev("[...document.querySelectorAll('nav a[data-nav]')].map(a=>a.dataset.nav)");
- for(const s of sections){await ev(`document.querySelector('nav a[data-nav="${s}"]').click()`);await sleep(900);
+ for(const s of sections){await ev(`document.querySelector('nav a[data-nav="${s}"]').click()`);
+  await waitFor("document.getElementById('main').innerText.length>20||!!document.querySelector('#main .err')",5000);
   const r=await ev("({len:document.getElementById('main').innerText.length,err:!!document.querySelector('#main .err'),title:(document.querySelector('#main h2')||{}).innerText})");
   check("section "+s+" renders",r.len>20&&!r.err,r.title)}
  await ev("document.querySelector('nav a[data-nav=\"valuation\"]').click()");await sleep(900);
