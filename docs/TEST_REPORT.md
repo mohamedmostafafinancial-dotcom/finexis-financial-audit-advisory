@@ -1,0 +1,18 @@
+# Test report
+Run on 2026-12-05 in the build environment (Python 3.10, SQLite, headless Chrome). These are the actual results.
+
+| Suite | Command | Result |
+|---|---|---|
+| Engines (money, accounting, FSA, valuation, feasibility, restructuring, cost, FP&A, IFRS, tax, risk, QoE, audit) | `python -m unittest tests.test_engines` | 50 passed |
+| Calculators (every field has an Arabic label, every calculator runs on its defaults, feasibility balance sheet balances) | `tests.test_calcs` | 5 passed |
+| API: auth/MFA/lockout, RBAC, tenant isolation, client-portal separation, import and four-eyes approval, audit workflow, audit log and backup, reports | `tests.test_api` | 31 passed |
+| **Backend total** | `python -m unittest discover -s tests` | **86 passed, 0 failed** |
+| Frontend (headless Chrome over DevTools) | `scripts/run_frontend_tests.sh` | **27 passed, 0 failed** |
+
+Frontend checks: demo banner, Arabic RTL default, wrong-password error, 16 nav sections, 8 KPI tiles, SVG charts, every section renders without an error box, a calculator runs and shows its trace, switch to English gives LTR, 25-cell risk heatmap, no uncaught JS exceptions, client user sees only the portal (no navigation).
+
+Bugs found by these tests and fixed before release: f-string syntax in the test file, a report translation helper argument clash (all reports returned 500), documents saved without an id (uploads returned 500), "Total" rows imported as accounts when the label sat in the code column, dashboard start page key mismatch, a blank login after language persistence in the test profile.
+
+Visual inspection (screenshots in `docs/screenshots/`): login, dashboard AR and EN, valuation form AR, risk heatmap EN, Arabic PDF cover and statements pages. Arabic text, RTL layout and numbers displayed correctly. The Arabic cover is a navy block inside a white page, not full bleed.
+
+Not covered: PostgreSQL, Docker, other 12 report kinds visually, Arabic OCR, mobile layout, load, penetration testing. `test_api` includes one expected `BadZipFile` log line from the deliberate garbage-xlsx import test, which must return an error and does.

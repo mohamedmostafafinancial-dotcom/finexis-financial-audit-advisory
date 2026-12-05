@@ -90,5 +90,6 @@ def seed(Session, settings, password=None):
         out = calcs.run(kind, inp, None)
         db.add(ModelRun(tenant_id=t.id, client_id=clients[cl].id, kind=kind, name=f"{calcs.REG[kind]['title_en']} ({DEMO})", inputs=inp, outputs=out, trace=out["trace"], status=status,
                         created_by=users["consultant"].id, approved_by=users["partner"].id if status == "approved" else None))
+    db.add(User(tenant_id=t.id, email="client@demo.finexis.invalid", name="Client user (demo, Alfa)", role="client_user", client_id=clients["Alfa Manufacturing"].id, password_hash=sec.hash_password(pw)))
     db.commit(); db.close()
-    return {"password": pw, "users": [f"{n}@demo.finexis.invalid" for n, _ in roles], "note": "Demo password is generated per seed run; set FINEXIS_DEMO_PASSWORD to choose one."}
+    return {"password": pw, "users": [f"{n}@demo.finexis.invalid" for n, _ in roles] + ["client@demo.finexis.invalid"], "note": "Demo password is generated per seed run; set FINEXIS_DEMO_PASSWORD to choose one."}

@@ -43,7 +43,7 @@ const check=(n,ok,d)=>{results.push({n,ok:!!ok,d});console.log((ok?"PASS ":"FAIL
  await ev("sessionStorage.clear();localStorage.lang='en'");await goto(base+"/portal.html");
  await ev("(()=>{document.getElementById('email').value='client@demo.finexis.invalid';document.getElementById('pw').value="+JSON.stringify(pw)+";document.getElementById('loginbtn').click()})()");
  const portalOk=await waitFor("document.body.innerText.includes('Client portal')",5000);
- check("client user sees portal, no admin nav",portalOk?await ev("document.querySelectorAll('nav a[data-nav]').length===0"):"skipped: no client demo user",portalOk?"":"no client_user in seed");
+ check("client user sees portal, no admin nav",portalOk&&await ev("document.querySelectorAll('nav a[data-nav]').length===0"));
  fs.writeFileSync(out+"/results.json",JSON.stringify(results,null,1));
  const failed=results.filter(r=>!r.ok);console.log(`FRONTEND: ${results.length-failed.length}/${results.length} passed`);
  chrome.kill();process.exit(failed.length?1:0)})().catch(e=>{console.log("ERROR",e.message);chrome.kill();process.exit(2)});

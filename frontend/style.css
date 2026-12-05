@@ -12,7 +12,7 @@ h2{margin:0;color:var(--navy)}h3{color:var(--navy);margin:14px 0 6px}
 .card{background:#fff;border-radius:8px;box-shadow:0 1px 3px #0002;padding:14px;margin-bottom:14px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
 .kpi{background:#fff;border-top:3px solid var(--gold);padding:10px;border-radius:6px;box-shadow:0 1px 3px #0002;cursor:pointer}
-.kpi b{display:block;font-size:24px;color:var(--navy)}
+svg{display:block}.kpi b{display:block;font-size:24px;color:var(--navy)}
 table{border-collapse:collapse;width:100%;font-size:13px}th,td{border-bottom:1px solid #e3e7ee;padding:6px 8px;text-align:start}th{background:#eef1f7;color:var(--navy)}
 td.num{direction:ltr;text-align:end}
 button,select,input,textarea{font:inherit;padding:6px 10px;border:1px solid #b7c0d0;border-radius:5px}

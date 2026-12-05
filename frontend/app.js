@@ -1,6 +1,6 @@
 "use strict";
 const PORTAL = document.getElementById("app").dataset.mode === "portal";
-const S = {lang: localStorage.lang || "ar", token: sessionStorage.token || null, user: null, page: "dashboard", clients: [], cid: "", from: "", to: "", cat: []};
+const S = {lang: localStorage.lang || "ar", token: sessionStorage.token || null, user: null, page: "dash", clients: [], cid: "", from: "", to: "", cat: []};
 const L = {
  ar: {dash:"لوحة التحكم",clients:"العملاء والتكليفات",audit:"التدقيق",documents:"المستندات",analysis:"التحليل المالي",valuation:"التقييم",dd:"العناية الواجبة",feasibility:"دراسات الجدوى",restructuring:"إعادة الهيكلة",cost:"التكاليف والموازنات",ifrs:"المعايير الدولية",tax:"الضرائب والزكاة",risk:"المخاطر",ai:"المساعد الذكي",reports:"التقارير",admin:"الإدارة",
   demo:"DEMONSTRATION DATA – FICTIONAL",email:"البريد",password:"كلمة المرور",otp:"رمز التحقق (إن وُجد)",login:"دخول",logout:"خروج",run:"تشغيل",save:"حفظ النموذج",all:"كل العملاء",from:"من",to:"إلى",
@@ -22,7 +22,7 @@ const fmt = v => v===null||v===undefined ? "–" : (typeof v==="number"? v.toLoc
 function setLang(l){S.lang=l;localStorage.lang=l;document.documentElement.lang=l;document.documentElement.dir=l==="ar"?"rtl":"ltr";render()}
 
 function svgBars(data, key, label){ // simple bar chart, drill-down by click
- const w=360,hh=160,max=Math.max(1,...data.map(d=>Math.abs(Number(d[key])||0)));const ns="http://www.w3.org/2000/svg";const s=document.createElementNS(ns,"svg");s.setAttribute("viewBox",`0 0 ${w} ${hh+24}`);s.setAttribute("width","100%");
+ const w=360,hh=160,max=Math.max(1,...data.map(d=>Math.abs(Number(d[key])||0)));const ns="http://www.w3.org/2000/svg";const s=document.createElementNS(ns,"svg");s.setAttribute("viewBox",`0 0 ${w} ${hh+24}`);s.setAttribute("style","width:100%;max-width:440px;height:auto");
  data.forEach((d,i)=>{const v=Number(d[key])||0,bw=w/data.length-10,x=i*(w/data.length)+5,bh=Math.abs(v)/max*hh;const r=document.createElementNS(ns,"rect");r.setAttribute("x",x);r.setAttribute("y",hh-bh);r.setAttribute("width",bw);r.setAttribute("height",bh);r.setAttribute("fill",v<0?"#b00020":"#0B2545");
   const tt=document.createElementNS(ns,"title");tt.textContent=`${d.period}: ${fmt(v)}`;r.append(tt);s.append(r);const tx=document.createElementNS(ns,"text");tx.setAttribute("x",x+bw/2);tx.setAttribute("y",hh+14);tx.setAttribute("font-size","10");tx.setAttribute("text-anchor","middle");tx.textContent=d.period;s.append(tx)});
  return h("div",{class:"card"},h("b",{},label),s)}

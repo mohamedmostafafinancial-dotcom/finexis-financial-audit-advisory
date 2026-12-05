@@ -1,4 +1,5 @@
 """Professional report generator: 13 report types, PDF / DOCX / XLSX, Arabic RTL and English LTR, branded."""
+import shutil
 import html, io, json, os, subprocess, tempfile, shutil
 from datetime import date
 from decimal import Decimal
@@ -11,6 +12,15 @@ from . import calcs
 BRAND = "Mohamed Mostafa Financial Consulting"
 BRAND_AR = "محمد مصطفى للاستشارات المالية"
 DEMO_NOTE = ("DEMONSTRATION DATA – FICTIONAL", "بيانات تجريبية – وهمية")
+
+LINE_AR = {"revenue": "الإيرادات", "cogs": "تكلفة المبيعات", "gross_profit": "مجمل الربح", "opex": "المصروفات التشغيلية", "ebitda": "الأرباح قبل الفوائد والضرائب والإهلاك", "depreciation": "الإهلاك",
+ "other_income": "إيرادات أخرى", "ebit": "الربح التشغيلي", "interest": "تكلفة التمويل", "ebt": "الربح قبل الضريبة", "tax": "الضريبة", "net_income": "صافي الدخل", "cash": "النقد",
+ "receivables": "الذمم المدينة", "inventory": "المخزون", "other_current_assets": "أصول متداولة أخرى", "current_assets": "إجمالي الأصول المتداولة", "fixed_assets_net": "الأصول الثابتة (صافي)",
+ "other_noncurrent_assets": "أصول غير متداولة أخرى", "noncurrent_assets": "إجمالي الأصول غير المتداولة", "total_assets": "إجمالي الأصول", "payables": "الذمم الدائنة",
+ "other_current_liabilities": "التزامات متداولة أخرى", "current_liabilities": "إجمالي الالتزامات المتداولة", "debt": "القروض", "noncurrent_liabilities": "إجمالي الالتزامات غير المتداولة",
+ "total_liabilities": "إجمالي الالتزامات", "equity": "حقوق الملكية", "total_liabilities_equity": "إجمالي الالتزامات وحقوق الملكية"}
+def line_label(k, L):
+    return LINE_AR.get(k, k) if L else k.replace("_", " ").capitalize()
 
 KINDS = {
  "independent_financial_analysis": ("Independent Financial Analysis", "التحليل المالي المستقل"),
@@ -100,8 +110,8 @@ def build(db, kind, client, engagement, lang, datasets, models, wps=None, findin
             i = st["income"]
             summary.append(f"{datasets[-1][0].period_label}: " + (f"الإيراد {fmt(i['revenue'])}، صافي الدخل {fmt(i['net_income'])}" if L else f"revenue {fmt(i['revenue'])}, net income {fmt(i['net_income'])}"))
             if kind in ("independent_financial_analysis", "management_advisory"):
-                sections.append({"h": "قائمة الدخل" if L else "Income statement", "tables": [{"cols": [tr("item", lang), tr("amount", lang)], "rows": [[k, fmt(v)] for k, v in i.items()]}]})
-                sections.append({"h": "المركز المالي" if L else "Balance sheet", "tables": [{"cols": [tr("item", lang), tr("amount", lang)], "rows": [[k, fmt(v)] for k, v in st["balance_sheet"].items()]}]})
+                sections.append({"h": "قائمة الدخل" if L else "Income statement", "tables": [{"cols": [tr("item", lang), tr("amount", lang)], "rows": [[line_label(k, L), fmt(v)] for k, v in i.items()]}]})
+                sections.append({"h": "المركز المالي" if L else "Balance sheet", "tables": [{"cols": [tr("item", lang), tr("amount", lang)], "rows": [[line_label(k, L), fmt(v)] for k, v in st["balance_sheet"].items()]}]})
             sel = rs_ if kind != "working_capital_review" else [r for r in rs_ if r["key"] in ("current_ratio", "quick_ratio", "dso", "dio", "dpo", "ccc")]
             sections.append({"h": "النسب المالية" if L else "Financial ratios", "tables": [{"cols": [tr("ratio", lang), tr("value", lang), tr("formula", lang)], "rows": [[r["name_ar" if L else "name_en"], fmt(r["value"]) if r["value"] is not None else ("غير قابل للحساب: " if L else "not computable: ") + str(r["note"] or ""), r["formula"]] for r in sel]}]})
             h = fsa.health_assessment(rs_)
@@ -237,7 +247,7 @@ def render_pdf(d, out_path):
     try:
         p = os.path.join(tmp, "r.html")
         open(p, "w", encoding="utf-8").write(h)
-        cmd = ["google-chrome", "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-pdf-header-footer", f"--user-data-dir={tmp}/prof", f"--print-to-pdf={out_path}", "file://" + p]
+        cmd = [os.environ.get("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chromium") or "chromium", "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-pdf-header-footer", f"--user-data-dir={tmp}/prof", f"--print-to-pdf={out_path}", "file://" + p]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
         if not os.path.exists(out_path) or os.path.getsize(out_path) < 1000:
             raise RuntimeError("PDF rendering failed: " + r.stderr[-300:])
