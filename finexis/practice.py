@@ -214,6 +214,7 @@ def eng_new(h):
 def eng_put(h, i):
     b = need_body(h, "engagements.write"); e = h.get_or_404(Engagement, i)
     if e.archived: raise HttpError(409, "engagement is archived")
+    if e.locked: raise HttpError(409, "engagement is finally locked; an authorised unlock with a reason is required")
     d = {k: b[k] for k in ENG_FIELDS if k in b}
     if "service_category" in d and d["service_category"] != e.service_category and e.service_category and h.db.query(EngagementStage).filter_by(engagement_id=i).count():
         raise HttpError(409, "cannot change the service category after workflow stages exist")
@@ -299,6 +300,8 @@ def workflow(h, i):
 def stage_put(h, i):
     b = need_body(h, "audit.write"); s = h.get_or_404(EngagementStage, i)
     if s.status == "approved": raise HttpError(409, "approved stages are locked")
+    _e = h.db.get(Engagement, s.engagement_id)
+    if _e is not None and _e.locked: raise HttpError(409, "engagement is finally locked")
     for k in ("assigned_user_id", "reviewer_id"):
         if k in b: tenant_user(h, b[k]); setattr(s, k, b[k] or None)
     if "due_date" in b:

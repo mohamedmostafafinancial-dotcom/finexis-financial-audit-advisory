@@ -766,7 +766,7 @@ def health(h):
 import sys as _sys  # noqa: E402
 if __name__ == "__main__":   # running as `python -m finexis.app`: alias so practice imports this same module
     _sys.modules.setdefault("finexis.app", _sys.modules["__main__"])
-from . import practice, practice2  # noqa: E402,F401  (registers v1.1.0 routes)
+from . import practice, practice2, workflow2  # noqa: E402,F401  (registers v1.1.0 routes)
 
 class Index(tornado.web.StaticFileHandler):
     def set_extra_headers(self, path):
