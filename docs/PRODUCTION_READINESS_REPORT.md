@@ -12,7 +12,7 @@
 | 5 | Login protection | Met |
 | 6 | Role permissions tested | Met: 8-role matrix + client user |
 | 7 | Client data isolation tested | Met (existing isolation tests plus portal matrix) |
-| 8 | New reports work | Met: 8 new kinds generate PDF/DOCX/XLSX in AR and EN |
+| 8 | New reports work | Met: 7 new kinds generate PDF/DOCX/XLSX in AR and EN |
 | 9 | AI works with a valid provider | NOT met: never tested against a real provider, only a local stub |
 | 10 | No fake AI output offline | Met |
 | 11 | Docker built, run and tested | NOT met: no Docker daemon available. Dockerfile/compose hardened but unbuilt |

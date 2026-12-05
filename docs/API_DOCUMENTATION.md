@@ -39,4 +39,4 @@ Clients: search/archive/restore/profile. Service categories. Engagements: catego
 | POST | /api/engagements/{id}/due-date | manager, partner | change due date, reason required |
 | POST | /api/engagements/{id}/lock, /unlock | partner / managing partner | final lock; unlock needs reason |
 | POST | /api/workflow/escalations/run | manager, partner | overdue notifications (once per user per day) |
-Also: MFA recovery-code regeneration and disable endpoints under /api/auth/mfa/. 20 report kinds are listed by GET /api/report-kinds.
+Also: MFA recovery-code regeneration and disable endpoints under /api/auth/mfa/. 20 report kinds (7 new) are listed by GET /api/report-kinds.
