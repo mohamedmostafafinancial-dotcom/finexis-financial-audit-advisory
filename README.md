@@ -1,5 +1,7 @@
 # FINEXIS – Financial Audit & Advisory Intelligence Platform v1.1.0
 
+> v1.2.0 status: branch build, not declared Production Ready. See docs/PRODUCTION_READINESS_REPORT.md and docs/TEST_REPORT.md.
+
 Independent platform for **Mohamed Mostafa Financial Consulting**. It has no code, database or credentials in common with any other project.
 All shipped data is fictional and labelled **DEMONSTRATION DATA – FICTIONAL**.
 

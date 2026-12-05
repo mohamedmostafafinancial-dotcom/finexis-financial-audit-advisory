@@ -1,30 +1,34 @@
-# Test report
-Run on 2026-12-05 in the build environment (Python 3.10, SQLite, headless Chrome). These are the actual results.
+# FINEXIS v1.2.0 Test Report
 
-| Suite | Command | Result |
-|---|---|---|
-| Engines (money, accounting, FSA, valuation, feasibility, restructuring, cost, FP&A, IFRS, tax, risk, QoE, audit) | `python -m unittest tests.test_engines` | 50 passed |
-| Calculators (every field has an Arabic label, every calculator runs on its defaults, feasibility balance sheet balances) | `tests.test_calcs` | 5 passed |
-| API: auth/MFA/lockout, RBAC, tenant isolation, client-portal separation, import and four-eyes approval, audit workflow, audit log and backup, reports | `tests.test_api` | 31 passed |
-| **Backend total** | `python -m unittest discover -s tests` | **86 passed, 0 failed** |
-| Frontend (headless Chrome over DevTools) | `scripts/run_frontend_tests.sh` | **27 passed, 0 failed** |
+Every line below was actually run in the build sandbox (Python 3.10, PostgreSQL 16.2 via pgserver, headless Chrome). Nothing here is assumed.
 
-Frontend checks: demo banner, Arabic RTL default, wrong-password error, 16 nav sections, 8 KPI tiles, SVG charts, every section renders without an error box, a calculator runs and shows its trace, switch to English gives LTR, 25-cell risk heatmap, no uncaught JS exceptions, client user sees only the portal (no navigation).
+| Suite | Result |
+|---|---|
+| SQLite unit/API suite (`python3 -m unittest discover -s tests -p "test_*.py"`) | 186 tests, all OK (104 s) |
+| PostgreSQL 16.2, same suite run per module with `FINEXIS_TEST_DATABASE_URL` | test_api 31, test_practice 18, test_practice2 22, test_calcs 5, test_engines 50, test_reference 21, then security/backup/reports/ai/workflow/access (39): all OK, 186 tests, 0 failures |
+| Frontend headless Chrome (`scripts/run_frontend_tests.sh`) | 34/34 (includes admin ops card and AI offline draft), Arabic RTL and English LTR |
+| Load test on PostgreSQL (`python -m scripts.smoke_and_load 15`) | 0 errors at 10, 25 and 50 concurrent users (table below) |
+| Upgrade from a seeded v1.1.0 SQLite DB to 0003 | tables added, row counts identical (users 9, clients 5, engagements 5), second startup idempotent |
+| Production boot against PostgreSQL (process level, not Docker) | /api/health and /api/health/ready OK, create_admin OK, login returns mfa_setup_required, boot refused without FINEXIS_SECRET_KEY |
 
-Bugs found by these tests and fixed before release: f-string syntax in the test file, a report translation helper argument clash (all reports returned 500), documents saved without an id (uploads returned 500), "Total" rows imported as accounts when the label sat in the code column, dashboard start page key mismatch, a blank login after language persistence in the test profile.
+## Areas covered by new tests
+Backup/restore on SQLite and PostgreSQL (create, verify, tamper detection, restore, retention, encryption); login lockout, progressive delay, IP limit, admin notice; MFA recovery and disable; password change revokes other sessions; admin password reset; 8-role access matrix and client-portal isolation; backup path confinement; 7 new reports in AR/EN x PDF/DOCX/XLSX; AI offline, consent refused, retry, error fallback, usage and cost logging (local stub server only); workflow reopen/reassign/due date/escalation/checklist/final lock; 21 financial reference tests with independently computed expected values (NPV, IRR, payback, break-even, loan, lease, depreciation, CAPM, WACC, DCF, ECL, VAT, zakat, trial balance, journal rules, FX).
 
-Visual inspection (screenshots in `docs/screenshots/`): login, dashboard AR and EN, valuation form AR, risk heatmap EN, Arabic PDF cover and statements pages. Arabic text, RTL layout and numbers displayed correctly. The Arabic cover is a navy block inside a white page, not full bleed.
+## Real defects found by these tests and fixed
+1. PostgreSQL restore through the API hung forever (pg_restore waited on the request's own open transaction).
+2. Unauthenticated calls to admin endpoints returned 500.
+3. Backup verify/restore accepted any file path.
+4. Original container config bound to 127.0.0.1 (unreachable from outside the container).
+5. Password change left other sessions alive.
 
-Not covered: PostgreSQL, Docker, other 12 report kinds visually, Arabic OCR, mobile layout, load, penetration testing. `test_api` includes one expected `BadZipFile` log line from the deliberate garbage-xlsx import test, which must return an error and does.
+## Not tested
+Docker build/run (no Docker daemon in sandbox). A live AI provider. Browser testing beyond headless Chrome. CPU, memory and DB connection metrics during load. External penetration test. Real client data. Restore of a backup taken on a different PostgreSQL major version.
 
-## v1.1.0 branch results (real runs, Dec 2026)
-- SQLite: `python3 -m unittest discover -s tests` -> 126 tests, OK (baseline v1.0.0 was 86; tests/test_api.py garbage-.xlsx case now expects 400 instead of 500).
-- PostgreSQL 14 (pgserver, schema reset per test, `FINEXIS_TEST_DATABASE_URL`): 126 tests, 124 pass, 2 errors. Both are test_backup_* : built-in backup supports SQLite only (use pg_dump). Not a data defect, but unresolved for PostgreSQL.
-- Not run: Docker build (Docker unavailable), frontend CDP test for the new UI (UI not rebuilt), load/concurrency tests, production deployment tests.
-
-
-## v1.1.0 final results (Dec 5, 2026, real runs)
-- Unit/API (SQLite): `python3 -m unittest discover -s tests` -> 126 tests, OK.
-- Frontend (headless Chrome CDP, scripts/run_frontend_tests.sh): 32/32 checks pass, including 21 nav sections, AR-RTL default, EN-LTR switch, calculator trace, risk heatmap, client portal confinement, no uncaught JS exceptions.
-- PostgreSQL 14 (pgserver, schema reset per test): 126 run, 124 pass, 2 errors: test_backup_restore_roundtrip and test_backup_tamper_detected. The built-in backup is SQLite-only; PostgreSQL needs pg_dump. Known limitation, not fixed in v1.1.0.
-- Not run: Docker build (Docker unavailable in the test environment), load tests, production deployment tests. No production-readiness claim is made.
+## PERFORMANCE
+Single tornado process, PostgreSQL 16.2, seeded demo data (5 clients), mixed read workload (clients, dashboard, engagements, notifications, health, client profile), 15 s per level, same machine for server, DB and load generator:
+| Users | Requests | Req/s | p50 | p95 | p99 | Errors |
+|---|---|---|---|---|---|---|
+| 10 | 3240 | 212 | 29 ms | 84 ms | 97 ms | 0 |
+| 25 | 3150 | 205 | 81 ms | 198 ms | 223 ms | 0 |
+| 50 | 3000 | 189 | 161 ms | 467 ms | 582 ms | 0 |
+These numbers come from a shared sandbox and are not capacity guarantees. No pagination was added; list endpoints return all rows, which is fine at demo size and untested at large size.

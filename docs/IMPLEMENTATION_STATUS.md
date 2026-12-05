@@ -36,3 +36,7 @@ Done and tested (API): P0 practice management, P1 engines. Not done: frontend re
 Done and tested end-to-end (API + UI): client management, engagement management, 20-stage audit workflow, working papers (create/edit/autosave/review/approve), evidence upload/review/link, trial balance import with column mapping feeding statements, reproducible sampling, findings with evidence links, controlled adjusting entries, reports from approved data, AR/EN UI, permissions and tenant isolation (126 unit/API tests, 32/32 frontend checks).
 Partial: PostgreSQL (works; built-in backup is SQLite-only, pg_dump needed), OCR (accuracy limited, human verification enforced), client portal (staff-side messaging UI; client-side portal unchanged from v1.0.0).
 Not in v1.1.0: the 7 new report kinds, AI drafting, login/global rate limiting, extra P2 calculators (standalone WACC/CAPM, precedent transactions, DD exposures, BOQ, standard/recipe costing, annual budget, KPI set), Docker verification.
+
+## v1.2.0
+Done: backup adapters, login protection, MFA recovery, password/session hardening, migration 0003, 8 reports, AI layer, workflow actions (API), reference tests, access matrix, hardened container files, admin UI card, load/smoke scripts.
+Not done: Docker validation, live AI validation, pagination, workflow buttons in UI, self-service password reset, scheduled escalations. See PRODUCTION_READINESS_REPORT.md.
