@@ -3,7 +3,7 @@ No external language model is called, so nothing leaves the system and nothing c
 source records, separates actuals from forecasts, lists missing information and requires human approval.
 The module has no ability to post journals or approve anything."""
 from decimal import Decimal
-from .engines import accounting as ac, fsa
+from .engines import accounting as ac, fsa, ifrs as _ifrs
 from .engines.money import D, q2, safe_div
 
 KINDS = ["explain_statements", "variance", "risk_identification", "unusual_items", "liquidity_alerts", "cost_optimisation", "cash_flow", "management_report_draft"]
@@ -88,7 +88,7 @@ def analyze(kind, datasets):
         base["missing_information"].append("Cost centre and supplier-level data not available: no specific savings can be quantified.")
     if kind == "cash_flow":
         if prev:
-            cfo = ac.cash_flow_indirect(ci["net_income"], ci["depreciation"], cb["receivables"] - prev["st"]["balance_sheet"]["receivables"], cb["inventory"] - prev["st"]["balance_sheet"]["inventory"], cb["payables"] - prev["st"]["balance_sheet"]["payables"], 0, 0, 0, prev["st"]["balance_sheet"]["cash"])
+            cfo = _ifrs.cash_flow_indirect(ci["net_income"], ci["depreciation"], cb["receivables"] - prev["st"]["balance_sheet"]["receivables"], cb["inventory"] - prev["st"]["balance_sheet"]["inventory"], cb["payables"] - prev["st"]["balance_sheet"]["payables"], 0, 0, 0, prev["st"]["balance_sheet"]["cash"])
             F.append(_f("actual", f"Estimated operating cash flow (indirect): {q2(cfo['cfo'])}. Cash moved from {q2(prev['st']['balance_sheet']['cash'])} to {q2(cb['cash'])}.", f"التدفق النقدي التشغيلي التقديري (غير مباشر): {q2(cfo['cfo'])}. تغير النقد من {q2(prev['st']['balance_sheet']['cash'])} إلى {q2(cb['cash'])}.", [_cite(cur, ["cash", "receivables", "inventory", "payables"]), _cite(prev, ["cash"])],
                         assumptions=["Investing and financing flows are not derivable from two trial balances; shown figure covers operations only"]))
         else:

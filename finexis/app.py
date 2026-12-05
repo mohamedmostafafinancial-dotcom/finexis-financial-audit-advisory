@@ -608,7 +608,7 @@ def rep_new(h):
     wps = h.q(Workpaper).filter(Workpaper.engagement_id == eng.id).all() if eng else []
     fl = h.q(Finding).filter(Finding.engagement_id == eng.id).all() if eng else []
     rk = h.q(Risk).filter(Risk.client_id == c.id).all()
-    d = reports.build(h.db, kind, c, eng, lang, sets, models, wps, fl, rk, demo=bool(c.is_demo))
+    d = reports.build(h.db, kind, c, eng, lang, sets, models, wps, fl, rk, demo=bool(c.is_demo), params=b.get("params") or {})
     dl = Deliverable(tenant_id=h.user.tenant_id, client_id=c.id, engagement_id=eng.id if eng else None, title=f"{d['title']} - {d['client']}", report_kind=kind, lang=lang, created_by=h.user.id)
     h.db.add(dl); h.db.flush()
     base = os.path.join(h.app_ctx["settings"].data_dir, f"reports_{h.app_ctx['settings'].env}"); os.makedirs(base, exist_ok=True)

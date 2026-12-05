@@ -36,6 +36,13 @@ KINDS = {
  "ifrs_review": ("IFRS Review", "مراجعة المعايير الدولية"),
  "zakat_vat_analysis": ("Zakat and VAT Analysis", "تحليل الزكاة وضريبة القيمة المضافة"),
  "management_advisory": ("Management Advisory Report", "تقرير استشاري للإدارة"),
+ "audit_completion_memorandum": ("Audit Completion Memorandum", "مذكرة إتمام المراجعة"),
+ "audit_report_draft": ("Independent Audit Report - DRAFT", "مسودة تقرير المراجع المستقل"),
+ "internal_control_assessment": ("Internal Control Assessment Report", "تقرير تقييم الرقابة الداخلية"),
+ "working_capital_analysis": ("Working Capital Analysis Report", "تقرير تحليل رأس المال العامل"),
+ "cash_flow_liquidity": ("Cash Flow and Liquidity Report", "تقرير التدفقات النقدية والسيولة"),
+ "tax_zakat_analysis": ("Tax and Zakat Analysis Report", "تقرير تحليل الضرائب والزكاة"),
+ "audit_evidence_sampling": ("Audit Evidence and Sampling Report", "تقرير أدلة المراجعة والعينات"),
 }
 MODEL_PREFIX = {"financial_due_diligence": ["dd_"], "business_valuation": ["val_"], "feasibility_study": ["feas_"], "financial_restructuring": ["rest_"],
                 "cost_analysis": ["cost_"], "budget_variance": ["fpa_"], "ifrs_review": ["ifrs_"], "zakat_vat_analysis": ["tax_"]}
@@ -89,7 +96,7 @@ def fmt(v):
     except Exception:
         return str(v)
 
-def build(db, kind, client, engagement, lang, datasets, models, wps=None, findings=None, risks=None, demo=False):
+def build(db, kind, client, engagement, lang, datasets, models, wps=None, findings=None, risks=None, demo=False, params=None):
     """Assemble the report structure. datasets: [(ds, lines)] approved; models: [ModelRun]."""
     en, ar = KINDS[kind]
     L = 1 if lang == "ar" else 0
@@ -138,6 +145,185 @@ def build(db, kind, client, engagement, lang, datasets, models, wps=None, findin
             rows = sorted(({"ref": r.ref, "title": r.title, **risk_eng.risk_rating(r.likelihood, r.impact)} for r in rl), key=lambda x: -x["score"])
             sections.append({"h": "سجل المخاطر" if L else "Risk register", "tables": [{"cols": ["Ref", "Risk", "Score", "Rating"], "rows": [[r["ref"], r["title"], r["score"], r["rating"]] for r in rows]}]})
             findings_out += [f"{r['title']} ({r['rating']})" for r in rows if r["rating"] in ("high", "critical")]
+
+    if kind in ("audit_completion_memorandum", "audit_report_draft", "audit_evidence_sampling") and engagement is None:
+        sections.append({"h": tr("exec", lang), "p": ["هذا التقرير يتطلب اختيار ارتباط (engagement)." if L else "This report requires selecting an engagement."]})
+    if kind in ("audit_completion_memorandum", "audit_report_draft", "audit_evidence_sampling") and engagement is not None:
+        from .db import AdjustingEntry, SamplingRun, WorkingPaper, EngagementStage, User
+        from .db import Control as ControlModel
+        tid = client.tenant_id
+        ajes = db.query(AdjustingEntry).filter_by(tenant_id=tid, engagement_id=engagement.id).all()
+        runs = db.query(SamplingRun).filter_by(tenant_id=tid, engagement_id=engagement.id).all()
+        wps2 = db.query(WorkingPaper).filter_by(tenant_id=tid, engagement_id=engagement.id).all()
+        stages = db.query(EngagementStage).filter_by(tenant_id=tid, engagement_id=engagement.id).order_by(EngagementStage.seq).all()
+        names = {u.id: u.name for u in db.query(User).filter_by(tenant_id=tid).all()}
+        unadj = [a for a in ajes if a.classification == "unadjusted"]
+        adj = [a for a in ajes if a.classification == "adjusted"]
+        unadj_total = sum((a.amount for a in unadj), D(0)) if unadj else D(0)
+        fl2 = findings or []
+        def _sec(h_en, h_ar, p=None, tables=None):
+            sections.append({"h": h_ar if L else h_en, "p": p or [], "tables": tables or []})
+    if kind == "audit_completion_memorandum" and engagement is not None:
+        _sec("Engagement overview", "نظرة عامة على الارتباط", tables=[{"cols": ["Field", "Value"] if not L else ["البند", "القيمة"], "rows": [
+            ["Engagement number", engagement.number], ["Client", client.name_en], ["Period", f"{engagement.period_start or engagement.start_date or '-'} to {engagement.period_end or engagement.end_date or '-'}"],
+            ["Status", engagement.status], ["Risk level", engagement.risk_level], ["Partner", names.get(engagement.partner_id, "-")], ["Manager", names.get(engagement.manager_id, "-")]]}])
+        _sec("Audit scope", "نطاق المراجعة", [engagement.scope or ("لم يُوثق نطاق مكتوب في النظام." if L else "No written scope is documented in the system.")])
+        _sec("Materiality", "الأهمية النسبية", tables=[{"cols": ["Item", "Amount"] if not L else ["البند", "المبلغ"], "rows": [
+            ["Overall materiality", fmt(engagement.materiality)], ["Performance materiality", fmt(engagement.performance_materiality)]]}])
+        high = [f for f in fl2 if (f.severity or "") in ("high", "critical")]
+        _sec("Significant audit matters", "الأمور الجوهرية", tables=[{"cols": ["Matter", "Severity", "Status"] if not L else ["الأمر", "الخطورة", "الحالة"], "rows": [[f.title, f.severity, f.status] for f in high]}]
+             if high else [], p=[] if high else ["لا توجد أمور عالية الخطورة مسجلة." if L else "No high-severity matters recorded."])
+        _sec("Unadjusted misstatements", "الأخطاء غير المصححة", tables=[{"cols": ["Ref", "Description", "Amount"] if not L else ["المرجع", "الوصف", "المبلغ"], "rows": [[a.ref or "-", (a.description or "")[:80], fmt(a.amount)] for a in unadj]}],
+             p=[(f"إجمالي الأخطاء غير المصححة {fmt(unadj_total)} مقابل الأهمية النسبية {fmt(engagement.materiality)}. التقييم النهائي مسؤولية شريك الارتباط." if L else
+                 f"Total unadjusted misstatements {fmt(unadj_total)} versus materiality {fmt(engagement.materiality)}. Final evaluation is the engagement partner's judgment.")])
+        _sec("Adjusting entries", "القيود التسويية", tables=[{"cols": ["Ref", "Debit", "Credit", "Amount", "Status"] if not L else ["المرجع", "مدين", "دائن", "المبلغ", "الحالة"],
+             "rows": [[a.ref or "-", a.debit_account, a.credit_account, fmt(a.amount), a.status] for a in adj]}] if adj else [],
+             p=[] if adj else ["لا توجد قيود تسويية مسجلة." if L else "No adjusting entries recorded."])
+        gc = [f for f in fl2 if "going concern" in (f.title or "").lower() or "استمرار" in (f.title or "")]
+        _sec("Going concern considerations", "اعتبارات الاستمرارية", [f.title for f in gc] if gc else
+             ["لم تُسجل ملاحظات استمرارية في النظام. هذا لا يعفي من إجراءات الاستمرارية المطلوبة." if L else "No going-concern findings are recorded in the system. This does not replace required going-concern procedures."])
+        _sec("Subsequent events", "الأحداث اللاحقة", ["لم تُسجل أحداث لاحقة. أكمل إجراءات الأحداث اللاحقة حتى تاريخ التقرير." if L else "No subsequent events recorded. Complete subsequent-events procedures through the report date."])
+        _sec("Related party matters", "أمور الأطراف ذات العلاقة", [client.related_parties] if client.related_parties else
+             ["لا توجد أطراف ذات علاقة موثقة لدى العميل في النظام." if L else "No related parties are documented for this client in the system."])
+        appr = sum(1 for w in wps2 if w.status == "approved")
+        _sec("Review completion", "اكتمال المراجعة", tables=[{"cols": ["Item", "Value"] if not L else ["البند", "القيمة"], "rows": [
+            ["Working papers approved", f"{appr}/{len(wps2)}"], ["Stages approved", f"{sum(1 for st2 in stages if st2.status == 'approved')}/{len(stages)}"],
+            ["Open findings", sum(1 for f in fl2 if f.status == "open")]]}])
+        summary.append(f"Engagement {engagement.number}: {appr}/{len(wps2)} working papers approved, {len(unadj)} unadjusted misstatements totalling {fmt(unadj_total)}, {len(adj)} adjusting entries." if not L else
+                       f"الارتباط {engagement.number}: {appr}/{len(wps2)} أوراق عمل معتمدة، {len(unadj)} أخطاء غير مصححة بإجمالي {fmt(unadj_total)}، {len(adj)} قيود تسويية.")
+        assumptions.append("هذه المذكرة ملخص من سجلات النظام وهي ليست بديلا عن حكم شريك الارتباط." if L else "This memorandum summarises system records; it does not replace the engagement partner's judgment.")
+    if kind == "audit_report_draft" and engagement is not None:
+        params = params or {}
+        OPINIONS = {"unqualified": ("Unmodified (clean) opinion", "رأي غير متحفظ (نظيف)"), "qualified": ("Qualified opinion", "رأي متحفظ"),
+                    "adverse": ("Adverse opinion", "رأي سلبي"), "disclaimer": ("Disclaimer of opinion", "الامتناع عن إبداء الرأي")}
+        op = params.get("opinion")
+        framework = client.accounting_framework or ("IFRS" if not L else "المعايير الدولية")
+        _sec("Title and addressee", "العنوان والمرسل إليه", [("تقرير المراجع المستقل إلى مساهمي " + (client.name_ar or client.name_en)) if L else f"Independent Auditor's Report to the shareholders of {client.name_en}"])
+        if op in OPINIONS:
+            _sec("Opinion", "الرأي", [(f"الرأي المختار من المراجع: {OPINIONS[op][1]}. " if L else f"Auditor-selected opinion: {OPINIONS[op][0]}. ") +
+                 ("مسؤولية هذا الرأي ودليله تقع على شريك الارتباط؛ النظام لا يصدر رأيا." if L else "This opinion and its evidence are the engagement partner's responsibility; the system never issues an opinion.")])
+        else:
+            _sec("Opinion", "الرأي", ["[يختار شريك الارتباط الرأي ويعتمده بعد استكمال الأدلة الكافية والمناسبة. لم يُختر رأي بعد.]" if L else
+                                      "[The engagement partner selects and approves the opinion after obtaining sufficient appropriate evidence. No opinion selected yet.]"])
+            assumptions.append("لم يُختر نوع الرأي: أعد التوليد مع opinion عندما يقرر المراجع." if L else "No opinion type selected: regenerate with an opinion parameter once the auditor decides.")
+        _sec("Basis for opinion", "أساس الرأي", [("أُجريت المراجعة وفق معايير المراجعة المعتمدة لدى الجهة المهنية المختصة ومتطلبات الأخلاقيات. شريك الارتباط مسؤول عن التأكد من كفاية الأدلة وملاءمتها." if L else
+             "The audit was conducted in accordance with the auditing standards adopted by the applicable professional body and ethics requirements. The engagement partner is responsible for confirming the evidence is sufficient and appropriate.")])
+        kam = params.get("key_audit_matters")
+        if kam:
+            _sec("Key audit matters", "أمور المراجعة الرئيسية", [str(kam)])
+        _sec("Responsibilities of management", "مسؤوليات الإدارة", [("الإدارة مسؤولة عن إعداد القوائم المالية وفق الإطار المطبق وعن الرقابة الداخلية." if L else "Management is responsible for preparing the financial statements under the applicable framework and for internal control.")])
+        _sec("Auditor responsibilities", "مسؤوليات المراجع", [("مسؤولية المراجع إبداء رأي بناء على المراجعة وضمن المتطلبات المهنية والنظامية." if L else "The auditor's responsibility is to express an opinion based on the audit within professional and regulatory requirements.")])
+        _sec("Reporting framework", "الإطار المطبق", [f"{framework}"])
+        _sec("Signature and date", "التوقيع والتاريخ", ["________________  " + (f"التاريخ: {date.today().isoformat()}" if L else f"Date: {date.today().isoformat()}")])
+        assumptions.append(tr("draft", lang))
+    if kind == "internal_control_assessment":
+        from .db import Control as ControlModel
+        ctrls = db.query(ControlModel).filter_by(tenant_id=client.tenant_id, client_id=client.id).all()
+        comps = ["control_environment", "risk_assessment", "control_activities", "information_systems", "monitoring"]
+        COMP_AR = {"control_environment": "بيئة الرقابة", "risk_assessment": "تقييم المخاطر", "control_activities": "أنشطة الرقابة", "information_systems": "نظم المعلومات", "monitoring": "المتابعة"}
+        for comp in comps:
+            cl_ = [c for c in ctrls if (c.coso_component or "control_activities") == comp]
+            if cl_:
+                sections.append({"h": COMP_AR[comp] if L else comp.replace("_", " ").capitalize(), "tables": [{"cols": ["Ref", "Control", "Type", "Frequency", "Tested", "Exceptions", "Effectiveness"] if not L else ["المرجع", "الضابط", "النوع", "التكرار", "اختُبر", "الاستثناءات", "الفعالية"],
+                    "rows": [[c.ref or "-", c.name, c.control_type or "-", c.frequency or "-", c.sample_size or 0, c.exceptions or 0, c.effectiveness] for c in cl_]}]})
+        weak = [c for c in ctrls if c.effectiveness in ("ineffective", "deficient")]
+        if not ctrls:
+            sections.append({"h": tr("exec", lang), "p": ["لا توجد ضوابط مسجلة لهذا العميل في النظام." if L else "No controls are recorded for this client in the system."]})
+        sections.append({"h": "الضعف المحدد وتقييم المخاطر" if L else "Identified weaknesses and risk rating", "tables": [{"cols": ["Control", "Result", "Risk"] if not L else ["الضابط", "النتيجة", "المخاطر"],
+            "rows": [[c.name, c.effectiveness, "high" if c.effectiveness == "ineffective" else "medium"] for c in weak]}] if weak else [],
+            "p": [] if weak else ["لم تُحدد ضوابط غير فعالة ضمن الاختبارات المسجلة." if L else "No ineffective controls identified in the recorded tests."]})
+        for c in weak:
+            findings_out.append(f"{c.name}: {c.effectiveness}")
+            recs.append((f"معالجة الضعف في «{c.name}» وإعادة الاختبار. " if L else f"Remediate the weakness in '{c.name}' and retest. "))
+        sections.append({"h": "استجابة الإدارة" if L else "Management response", "p": ["[تُضاف استجابة الإدارة هنا بعد مراجعتها.]" if L else "[Management's response is added here after review.]"]})
+        summary.append(f"{len(ctrls)} controls, {sum(1 for c in ctrls if c.effectiveness == 'effective')} effective, {len(weak)} weak." if not L else f"{len(ctrls)} ضابطا، {sum(1 for c in ctrls if c.effectiveness == 'effective')} فعال، {len(weak)} ضعيف.")
+    if kind == "working_capital_analysis":
+        if st is None:
+            sections.append({"h": tr("exec", lang), "p": [tr("no_data", lang)]})
+        else:
+            b0, i0 = st["balance_sheet"], st["income"]
+            rs_ = {r["key"]: r for r in fsa.ratios(st, prev)}
+            nwc = b0["current_assets"] - b0["current_liabilities"]
+            sections.append({"h": "مكونات رأس المال العامل" if L else "Working capital components", "tables": [{"cols": [tr("item", lang), tr("amount", lang)], "rows": [
+                [line_label("current_assets", L), fmt(b0["current_assets"])], [line_label("current_liabilities", L), fmt(b0["current_liabilities"])],
+                ["صافي رأس المال العامل" if L else "Net working capital", fmt(nwc)], [line_label("receivables", L), fmt(b0["receivables"])],
+                [line_label("inventory", L), fmt(b0["inventory"])], [line_label("payables", L), fmt(b0["payables"])], [line_label("cash", L), fmt(b0["cash"])]]}]})
+            rows = []
+            for k in ("current_ratio", "quick_ratio", "dso", "dio", "dpo", "ccc"):
+                r = rs_.get(k)
+                if r: rows.append([r["name_ar" if L else "name_en"], fmt(r["value"]) if r["value"] is not None else "-", r["formula"]])
+            sections.append({"h": "دورة التحويل النقدي والنسب" if L else "Cash conversion cycle and ratios", "tables": [{"cols": [tr("ratio", lang), tr("value", lang), tr("formula", lang)], "rows": rows}]})
+            if len(datasets) > 1:
+                tr_rows = []
+                for ds_, lines_ in datasets:
+                    stx = ac.statements([{"code": l.code, "name": l.name, "debit": l.debit, "credit": l.credit, "category": l.category} for l in lines_])
+                    bx = stx["balance_sheet"]
+                    tr_rows.append([ds_.period_label, fmt(bx["current_assets"]), fmt(bx["current_liabilities"]), fmt(bx["current_assets"] - bx["current_liabilities"])])
+                sections.append({"h": "تحليل الاتجاه" if L else "Trend analysis", "tables": [{"cols": ["Period", "CA", "CL", "NWC"] if not L else ["الفترة", "الأصول المتداولة", "الالتزامات المتداولة", "صافي رأس المال العامل"], "rows": tr_rows}]})
+            ccc = rs_.get("ccc", {}).get("value")
+            if ccc is not None and ccc > 90:
+                findings_out.append(f"Cash conversion cycle {fmt(ccc)} days" if not L else f"دورة التحويل النقدي {fmt(ccc)} يوما")
+                recs.append("مراجعة سياسات التحصيل والمخزون لتقليص دورة التحويل النقدي." if L else "Review collection and inventory policies to shorten the cash conversion cycle.")
+            summary.append(f"NWC {fmt(nwc)}, current ratio {fmt(rs_['current_ratio']['value'])}, CCC {fmt(rs_.get('ccc', {}).get('value'))} days." if not L else
+                           f"صافي رأس المال العامل {fmt(nwc)}، نسبة التداول {fmt(rs_['current_ratio']['value'])}، دورة التحويل {fmt(rs_.get('ccc', {}).get('value'))} يوما.")
+    if kind == "cash_flow_liquidity":
+        if st is None or prev is None:
+            sections.append({"h": tr("exec", lang), "p": ["يلزم فترتان معتمدتان على الأقل لاشتقاق التدفقات." if L else "At least two approved periods are required to derive cash movements."]})
+        else:
+            b0, b1, i0 = st["balance_sheet"], prev["balance_sheet"], st["income"]
+            cf = ifrs.cash_flow_indirect(i0["net_income"], i0["depreciation"], b0["receivables"] - b1["receivables"], b0["inventory"] - b1["inventory"], b0["payables"] - b1["payables"], 0, 0, 0, b1["cash"])
+            fcf = cf["cfo"]
+            burn = (i0["opex"] + i0["cogs"]) / D(12)
+            runway = None if burn <= 0 else (b0["cash"] / burn)
+            sections.append({"h": "التدفقات النقدية" if L else "Cash flows", "tables": [{"cols": [tr("item", lang), tr("amount", lang)], "rows": [
+                ["التدفق التشغيلي (غير مباشر)" if L else "Operating cash flow (indirect)", fmt(cf["cfo"])],
+                ["التدفق الاستثماري" if L else "Investing cash flow", "غير قابل للاشتقاق من ميزانين" if L else "not derivable from two trial balances"],
+                ["التدفق التمويلي" if L else "Financing cash flow", "غير قابل للاشتقاق من ميزانين" if L else "not derivable from two trial balances"],
+                ["التغير في النقد" if L else "Net cash change", fmt(b0["cash"] - b1["cash"])],
+                ["التدفق الحر (تشغيلي، قبل الإنفاق الرأسمالي)" if L else "Free cash flow (operating, before capex)", fmt(fcf)],
+                ["مدة تغطية النقد (شهور)" if L else "Cash runway (months)", fmt(runway) if runway is not None else "-"]]}],
+                "p": ["التدفق الحر هنا قبل الإنفاق الرأسمالي لعدم توفر بياناته." if L else "Free cash flow here is before capital expenditure, which is not available in the data."]})
+            gap = b0["current_liabilities"] - b0["cash"] - b0["receivables"]
+            sections.append({"h": "فجوة السيولة" if L else "Liquidity gap", "tables": [{"cols": [tr("item", lang), tr("amount", lang)], "rows": [
+                ["نقد + ذمم مدينة - التزامات متداولة" if L else "Cash + receivables - current liabilities", fmt(-gap)]]}]})
+            m13 = [m for m in models if m.kind == "rest_13w"]
+            if m13:
+                kv, tables = flatten(m13[-1].outputs.get("result", m13[-1].outputs), lang)
+                sections.append({"h": "توقع 13 أسبوعا (من نموذج محفوظ)" if L else "13-week forecast (from saved model)", "kv": [[a, fmt(b)] for a, b in kv], "tables": tables})
+            else:
+                assumptions.append("لم يُحفظ نموذج توقع 13 أسبوعا: القسم غير مدرج." if L else "No saved 13-week forecast model: that section is omitted, not estimated.")
+            if runway is not None and runway < 3:
+                findings_out.append(f"Cash runway {fmt(runway)} months" if not L else f"مدة تغطية النقد {fmt(runway)} شهرا")
+                recs.append("وضع خطة تمويل قصيرة الأجل ومراجعة أسباب العجز." if L else "Prepare short-term funding plan and review deficit drivers.")
+            summary.append(f"CFO {fmt(cf['cfo'])}, cash {fmt(b1['cash'])} -> {fmt(b0['cash'])}." if not L else f"التدفق التشغيلي {fmt(cf['cfo'])}، النقد من {fmt(b1['cash'])} إلى {fmt(b0['cash'])}.")
+    if kind == "tax_zakat_analysis":
+        from .engines import tax as tax_eng
+        tm = [m for m in models if m.kind.startswith("tax_")]
+        if not tm:
+            sections.append({"h": tr("exec", lang), "p": ["لا توجد حسابات ضريبية أو زكوية محفوظة لهذا العميل. شغّل حاسبات الضرائب واحفظها أولا." if L else "No saved tax or zakat calculations for this client. Run and save the tax calculators first."]})
+        for m in sorted(tm, key=lambda m: m.created_at):
+            kv, tables = flatten(m.outputs.get("result", m.outputs), lang)
+            stat = tr("approved", lang) if m.status == "approved" else tr("draftst", lang)
+            sections.append({"h": calcs.REG[m.kind]["title_ar" if L else "title_en"] if m.kind in calcs.REG else m.kind, "p": [f"{tr('status_model', lang)}: {stat}"], "kv": [[a, fmt(b)] for a, b in kv], "tables": tables})
+            if m.status != "approved":
+                assumptions.append(f"{m.kind}: " + ("مسودة غير معتمدة." if L else "unapproved draft."))
+        sections.append({"h": "المعدلات والقواعد المطبقة" if L else "Applicable rates and rules", "tables": [{"cols": ["Rule", "Rate", "Effective from", "Source"], "rows": [[k, r[-1]["rate"], r[-1]["effective_from"], r[-1]["source"]] for k, r in tax_eng.RATES.items()]}],
+            "p": [tax_eng.RATES_VERIFICATION]})
+        assumptions.append("هذا التحليل تقدير استشاري وليس ربطا ضريبيا أو زكويا رسميا." if L else "This analysis is an advisory estimate, not an official tax or zakat assessment.")
+        summary.append(f"{len(tm)} saved tax/zakat calculations included." if not L else f"شمل {len(tm)} حسابات ضريبية وزكوية محفوظة.")
+    if kind == "audit_evidence_sampling" and engagement is not None:
+        if not runs:
+            sections.append({"h": tr("exec", lang), "p": ["لا توجد عينات مسجلة لهذا الارتباط." if L else "No sampling runs recorded for this engagement."]})
+        for r_ in runs:
+            res = r_.result or {}; ev = r_.evaluation or {}
+            sections.append({"h": f"{r_.name or r_.method} ({r_.created_at})", "tables": [{"cols": ["Item", "Value"] if not L else ["البند", "القيمة"], "rows": [
+                ["Method", r_.method], ["Seed", r_.seed], ["Population items", res.get("population_count", len(r_.population or []))],
+                ["Population hash", (r_.population_hash or "")[:16]], ["Sample size", res.get("sample_size", len(res.get("sampled_items", res.get("items", [])) or []))],
+                ["Exceptions", ev.get("exceptions", "-")], ["Projected misstatement", fmt(ev.get("projected_misstatement")) if ev.get("projected_misstatement") is not None else "-"],
+                ["Conclusion", ev.get("conclusion", "-")]]}]})
+            if ev.get("exceptions"):
+                findings_out.append(f"{r_.name}: {ev.get('exceptions')} exception(s)" if not L else f"{r_.name}: {ev.get('exceptions')} استثناءات")
+        summary.append(f"{len(runs)} sampling runs documented." if not L else f"{len(runs)} عمليات عينات موثقة.")
     prefixes = MODEL_PREFIX.get(kind, [])
     if kind == "management_advisory":
         prefixes = ["val_", "feas_", "rest_", "dd_", "fpa_"]
