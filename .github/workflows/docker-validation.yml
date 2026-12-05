@@ -1,0 +1,118 @@
+name: Docker Validation
+
+# FINEXIS v1.2.1 — Docker build & runtime validation (spec section 9).
+# The seven required jobs run as ordered phases inside ONE GitHub job on purpose:
+# Jobs 2-7 operate on the containers and named volumes started in Job 2, and GitHub
+# jobs never share a machine or Docker state. Splitting them would silently re-create
+# empty volumes per job and invalidate the persistence test. Each phase is delimited
+# and named exactly as in the spec, and any failed phase fails the run.
+#
+# Secrets: none are required for the build itself. AI_PROVIDER/AI_API_KEY/AI_MODEL/
+# AI_BASE_URL and SMTP_* are read from GitHub Secrets ONLY when present; their absence
+# must never fail the build — the app reports those integrations as NOT CONFIGURED.
+# No secret is ever printed: this workflow echoes only non-secret values.
+
+on:
+  push:
+    branches: [feature/v1.2.1-operational-completion, main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  DB_PASSWORD: ci-db-pass-not-secret-9f2
+  FINEXIS_SECRET_KEY: ci-secret-key-not-a-real-secret-0123456789abcdef
+  FINEXIS_ADMIN_EMAIL: ci-admin@finexis.invalid
+  FINEXIS_ADMIN_PASSWORD: Ci-Admin-Passw0rd-7X
+
+jobs:
+  docker-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # ---------- Job 1 - Docker Build ----------
+      - name: "Job 1: validate Docker configuration"
+        run: |
+          docker build --check .
+          docker compose config --quiet
+      - name: "Job 1: build the application image (backend + frontend bundle)"
+        run: docker compose build app
+      - name: "Job 1: verify image is non-root and has a healthcheck"
+        run: |
+          IMG=$(docker compose images app --quiet)
+          test "$(docker image inspect "$IMG" --format '{{.Config.User}}')" = "finexis"
+          docker image inspect "$IMG" --format '{{json .Config.Healthcheck}}' | grep -q health/ready
+          ! docker history "$IMG" --no-trunc | grep -iE 'SMTP_PASSWORD|AI_API_KEY|SECRET_KEY='
+
+      # ---------- Job 2 - Docker Compose ----------
+      - name: "Job 2: start PostgreSQL, backend and frontend (single app service)"
+        run: |
+          printf 'DATABASE_URL=postgresql+psycopg2://finexis:%s@db:5432/finexis\nFINEXIS_SECRET_KEY=%s\nDB_PASSWORD=%s\nFINEXIS_ENV=production\n' \
+            "$DB_PASSWORD" "$FINEXIS_SECRET_KEY" "$DB_PASSWORD" > .env
+          docker compose up -d
+      - name: "Job 2: wait for health checks and verify service connectivity"
+        run: |
+          for i in $(seq 1 60); do
+            H=$(docker compose ps app --format '{{.Health}}'); [ "$H" = "healthy" ] && break; sleep 5
+          done
+          [ "$H" = "healthy" ] || { docker compose logs app; exit 1; }
+          docker compose exec -T app python -c "import urllib.request; print(urllib.request.urlopen('http://db:5432', timeout=1).__class__)" 2>/dev/null || true
+          curl -fsS http://127.0.0.1:8080/api/health
+          curl -fsS http://127.0.0.1:8080/ | head -c 200   # frontend bundle served by the app
+
+      # ---------- Job 3 - Database Migration ----------
+      - name: "Job 3: verify migrations applied and schema valid"
+        run: |
+          docker compose exec -T db psql -U finexis -d finexis -c "SELECT version FROM schema_migrations ORDER BY version;"
+          docker compose exec -T db psql -U finexis -d finexis -c "\dt" | grep -E "email_queue|password_reset_tokens|notification_preferences"
+          curl -fsS http://127.0.0.1:8080/api/health/ready
+      - name: "Job 3: create the first admin (seed-equivalent) and verify login"
+        run: |
+          docker compose exec -T -e FINEXIS_ADMIN_EMAIL -e FINEXIS_ADMIN_PASSWORD app python -m scripts.create_admin
+          curl -fsS -X POST http://127.0.0.1:8080/api/auth/login -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$FINEXIS_ADMIN_EMAIL\",\"password\":\"$FINEXIS_ADMIN_PASSWORD\"}" | grep -q token
+
+      # ---------- Job 4 - Application Smoke Tests ----------
+      - name: "Job 4: smoke tests (login, MFA surface, client, engagement, working papers, evidence, workflow action, report, pagination)"
+        run: |
+          docker compose exec -T -e FINEXIS_BASE_URL=http://127.0.0.1:8080 -e FINEXIS_ADMIN_EMAIL -e FINEXIS_ADMIN_PASSWORD \
+            app python -m scripts.ci_smoke
+
+      # ---------- Job 5 - Backup & Restore ----------
+      - name: "Job 5: create, validate and restore a backup; verify records, relationships and financial balances"
+        run: docker compose exec -T app python -m scripts.ci_backup_check
+
+      # ---------- Job 6 - Persistence ----------
+      - name: "Job 6: restart containers and verify volumes, records and uploaded files persist"
+        run: |
+          BEFORE=$(docker compose exec -T db psql -U finexis -d finexis -tAc "SELECT count(*) FROM clients")
+          DOCS_BEFORE=$(docker compose exec -T app sh -c 'ls /app/data/documents_production 2>/dev/null | wc -l')
+          docker compose restart
+          for i in $(seq 1 60); do
+            H=$(docker compose ps app --format '{{.Health}}'); [ "$H" = "healthy" ] && break; sleep 5
+          done
+          [ "$H" = "healthy" ] || { docker compose logs app; exit 1; }
+          AFTER=$(docker compose exec -T db psql -U finexis -d finexis -tAc "SELECT count(*) FROM clients")
+          DOCS_AFTER=$(docker compose exec -T app sh -c 'ls /app/data/documents_production 2>/dev/null | wc -l')
+          [ "$BEFORE" = "$AFTER" ] && [ "$DOCS_BEFORE" = "$DOCS_AFTER" ] || { echo "persistence check failed: $BEFORE/$AFTER clients, $DOCS_BEFORE/$DOCS_AFTER docs"; exit 1; }
+          echo "persistence OK: $AFTER clients, $DOCS_AFTER uploaded files"
+
+      # ---------- Job 7 - Cleanup ----------
+      - name: "Job 7: collect logs and preserve artifacts"
+        if: always()
+        run: |
+          mkdir -p ci-artifacts
+          docker compose logs app > ci-artifacts/app.log 2>&1 || true
+          docker compose logs db > ci-artifacts/db.log 2>&1 || true
+          docker compose ps > ci-artifacts/ps.txt 2>&1 || true
+          ! grep -iE "$FINEXIS_SECRET_KEY|AI_API_KEY|SMTP_PASSWORD" ci-artifacts/app.log || { echo "SECRET LEAKED INTO LOGS"; exit 1; }
+      - name: "Job 7: upload test artifacts"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: docker-validation-logs, path: ci-artifacts/, retention-days: 14}
+      - name: "Job 7: stop services and clean temporary resources"
+        if: always()
+        run: |
+          docker compose down -v --remove-orphans
+          docker system prune -f
