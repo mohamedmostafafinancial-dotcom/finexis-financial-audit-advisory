@@ -7,7 +7,7 @@ from sqlalchemy import func
 from . import __version__, calcs, ai, reports, security as sec, docs
 from .config import Settings
 from .db import (Base, make_engine, make_sessionmaker, now, uid, Tenant, User, Client, Engagement, Dataset, DatasetLine, Document, Workpaper, Finding,
-                 ModelRun, Risk, Control, InfoRequest, Deliverable, AuditLog)
+                 ModelRun, Risk, Control, InfoRequest, Deliverable, AuditLog, AccountMap)
 from .engines import accounting as ac, fsa, audit as audit_eng, risk as risk_eng, ifrs, tax
 from .engines.money import D, q2
 
@@ -195,7 +195,8 @@ ENT = {
     "engagements": (Engagement, "engagements.read", "engagements.write", ["client_id", "type", "title", "period_start", "period_end", "status", "risk_level", "progress", "due_date", "team", "acceptance"]),
     "risks": (Risk, "risk.read", "risk.write", ["client_id", "ref", "title", "category", "likelihood", "impact", "owner", "status", "mitigation"]),
     "controls": (Control, "risk.read", "risk.write", ["client_id", "ref", "name", "risk_ref", "control_type", "frequency", "coso_component", "owner", "sample_size", "exceptions", "effectiveness"]),
-    "findings": (Finding, "findings.read", "findings.write", ["engagement_id", "workpaper_id", "title", "severity", "description", "recommendation", "status"]),
+    "findings": (Finding, "findings.read", "findings.write", ["engagement_id", "workpaper_id", "title", "severity", "description", "recommendation", "status", "account", "condition", "criteria", "cause", "effect",
+                                                              "financial_impact", "risk_rating", "management_response", "responsible", "deadline"]),
     "requests": (InfoRequest, "requests.read", "requests.write", ["client_id", "engagement_id", "title", "description", "kind", "due_date"]),
 }
 def _validate_ent(h, name, d):
@@ -252,18 +253,31 @@ def ctl_test(h, i):
     c.sample_size, c.exceptions, c.effectiveness = r["sample_size"], r["exceptions"], r["conclusion"]; h.db.commit(); h.audit("control_tested", "control", c.id, r); return row(r)
 
 # ---------------------------------------------------------------- datasets & documents
-def _save_file(h, client_id, engagement_id, filename, data, by_client=False, request_id=None):
+MAGIC = {".pdf": [b"%PDF"], ".xlsx": [b"PK\x03\x04"], ".xlsm": [b"PK\x03\x04"], ".docx": [b"PK\x03\x04"], ".xls": [b"\xd0\xcf\x11\xe0"], ".png": [b"\x89PNG"],
+         ".jpg": [b"\xff\xd8\xff"], ".jpeg": [b"\xff\xd8\xff"], ".tif": [b"II*\x00", b"MM\x00*"], ".tiff": [b"II*\x00", b"MM\x00*"]}
+
+def _save_file(h, client_id, engagement_id, filename, data, by_client=False, request_id=None, version_of=None, doc_class=None):
     st = h.app_ctx["settings"]
     if len(data) > st.max_upload_mb * 1024 * 1024: raise HttpError(413, "file too large")
+    if not data: raise HttpError(400, "file is empty")
     ext = os.path.splitext(filename)[1].lower()
-    if ext not in (".xlsx", ".xlsm", ".csv", ".txt", ".pdf", ".docx", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".xml"):
+    if ext not in (".xlsx", ".xlsm", ".xls", ".csv", ".txt", ".pdf", ".docx", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".xml"):
         raise HttpError(400, "file type not allowed")
+    if ext in MAGIC and not any(data.startswith(m) for m in MAGIC[ext]):
+        raise HttpError(400, "file content does not match its extension")
+    filename = re.sub(r"[^\w.\- \u0600-\u06FF]", "_", os.path.basename(filename))[:200] or "file"
     digest = docs.sha256(data)
     dup = h.q(Document).filter(Document.sha256 == digest, Document.client_id == client_id).first()
     text, note = docs.extract_text(data, filename)
     os.makedirs(st.doc_dir, exist_ok=True)
+    ver, root = 1, None
+    if version_of:
+        prev = h.get_or_404(Document, version_of); root = prev.version_of or prev.id
+        if prev.client_id != client_id: raise HttpError(409, "a new version must belong to the same client")
+        ver = (h.q(Document).filter((Document.id == root) | (Document.version_of == root)).count()) + 1
     d = Document(id=uid(), tenant_id=h.user.tenant_id, client_id=client_id, engagement_id=engagement_id, filename=os.path.basename(filename), mime=ext, size=len(data), sha256=digest,
-                 doc_class=docs.classify(filename, text), uploaded_by=h.user.id, by_client=by_client, request_id=request_id, extracted_text=text[:200000], extraction_note=note)
+                 doc_class=doc_class or docs.classify(filename, text), uploaded_by=h.user.id, by_client=by_client, request_id=request_id, extracted_text=text[:200000], extraction_note=note,
+                 version=ver, version_of=root, review_status="pending", page_count=(text.count("\f") + 1) if text else None, ocr_lang="+".join(docs.ocr_langs()) if "OCR" in (note or "") else None)
     d.storage_path = os.path.join(st.doc_dir, d.id + ".enc")
     with open(d.storage_path, "wb") as f: f.write(sec.fernet(st.secret_key).encrypt(data))
     h.db.add(d); h.db.commit(); h.audit("document_uploaded", "document", d.id, {"sha256": digest, "client_id": client_id, "duplicate_of": dup.id if dup else None})
@@ -278,7 +292,8 @@ def doc_upload(h):
     else:
         h.need("docs.write"); cid = b.get("client_id"); h.client_ok(cid)
     data = base64.b64decode(b["content_b64"])
-    d, dup = _save_file(h, cid, b.get("engagement_id"), b["filename"], data, by_client=h.user.role == "client_user", request_id=b.get("request_id"))
+    if b.get("engagement_id"): h.get_or_404(Engagement, b["engagement_id"])
+    d, dup = _save_file(h, cid, b.get("engagement_id"), b["filename"], data, by_client=h.user.role == "client_user", request_id=b.get("request_id"), version_of=b.get("version_of"), doc_class=b.get("doc_class"))
     return {**row(d), "extracted_text": (d.extracted_text or "")[:500], "duplicate_of": dup.id if dup else None}
 
 @route("GET", "/api/documents")
@@ -288,6 +303,7 @@ def doc_list(h):
     else: h.need("docs.read")
     q = h.q(Document)
     if h.get_argument("client_id", None): q = q.filter(Document.client_id == h.get_argument("client_id"))
+    if h.get_argument("engagement_id", None) and h.user.role != "client_user": q = q.filter(Document.engagement_id == h.get_argument("engagement_id"))
     return [{k: v for k, v in row(d).items() if k != "extracted_text"} for d in q.order_by(Document.created_at.desc()).all()]
 
 @route("GET", "/api/documents/([0-9a-f]+)/download")
@@ -303,7 +319,12 @@ def ds_import(h):
     h.need("datasets.write"); b = h.body(); c = h.client_ok(b.get("client_id"))
     data = base64.b64decode(b["content_b64"]); filename = b["filename"]
     d, dup = _save_file(h, c.id, b.get("engagement_id"), filename, data)
-    p = docs.parse_trial_balance(data, filename); v = docs.validate_rows(p["rows"])
+    p = docs.parse_trial_balance(data, filename, b.get("column_map"))
+    maps = {m.code: m for m in h.db.query(AccountMap).filter_by(tenant_id=h.user.tenant_id, client_id=c.id).all()}
+    for r_ in p["rows"]:
+        if r_["code"] in maps and maps[r_["code"]].category in ac.CATEGORIES:
+            r_["category"], r_["mapping_confidence"] = maps[r_["code"]].category, "mapped"
+    v = docs.validate_rows(p["rows"])
     fp = docs.dataset_fingerprint(p["rows"])
     same = [x for x in h.q(Dataset).filter(Dataset.client_id == c.id).all() if (x.validation or {}).get("fingerprint") == fp]
     issues = p["issues"] + v["issues"]
@@ -595,6 +616,8 @@ def backup(h):
 @route("GET", "/api/health")
 def health(h):
     return {"status": "ok", "version": __version__, "env": h.app_ctx["settings"].env}
+
+from . import practice, practice2  # noqa: E402,F401  (registers v1.1.0 routes)
 
 class Index(tornado.web.StaticFileHandler):
     def set_extra_headers(self, path):

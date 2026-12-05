@@ -6,6 +6,8 @@ from sqlalchemy.dialects import sqlite, postgresql
 from finexis.db import Base
 
 out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "migrations")
+if os.environ.get("FINEXIS_REGEN_0001") != "1":
+    sys.exit("0001 is frozen since v1.0.0; see make_migration_0002.py")
 for name, dialect in (("sqlite", sqlite.dialect()), ("postgresql", postgresql.dialect())):
     stmts = []
     for t in Base.metadata.sorted_tables:

@@ -85,6 +85,11 @@ class Client(Base):
     contact_phone = Column(String(40))
     currency = Column(String(3), default="SAR")
     is_demo = Column(Boolean, default=False)
+    # v1.1.0 practice-management fields
+    client_code = Column(String(20), index=True); country = Column(String(60)); city = Column(String(80)); zakat_number = Column(String(30))
+    accounting_framework = Column(String(60)); accounting_software = Column(String(80)); address = Column(Text)
+    ownership_structure = Column(Text); related_parties = Column(Text); previous_auditor = Column(String(200))
+    risk_rating = Column(String(10), default="medium"); contacts = Column(JSONText); archived = Column(Boolean, default=False)
     created_at = Column(String(32), default=lambda: now().isoformat())
 
 class Engagement(Base):
@@ -101,6 +106,10 @@ class Engagement(Base):
     due_date = Column(String(10))
     team = Column(JSONText)                                  # [{name, role}]
     acceptance = Column(JSONText)                            # independence / conflict / letter / planning / materiality / risk
+    # v1.1.0
+    number = Column(String(30), index=True); service_category = Column(String(40)); partner_id = Column(String(32)); manager_id = Column(String(32))
+    start_date = Column(String(10)); end_date = Column(String(10)); scope = Column(Text); contract_value = Column(Money)
+    materiality = Column(Money); performance_materiality = Column(Money); deliverables = Column(JSONText); deadlines = Column(JSONText); archived = Column(Boolean, default=False)
     created_at = Column(String(32), default=lambda: now().isoformat())
 
 class Dataset(Base):
@@ -124,6 +133,7 @@ class DatasetLine(Base):
     debit = Column(Money, default=0); credit = Column(Money, default=0)
     category = Column(String(40)); mapping_confidence = Column(String(10))
     source_document_id = Column(String(32)); source_sheet = Column(String(120)); source_row = Column(Integer)
+    opening = Column(Money); mov_debit = Column(Money); mov_credit = Column(Money)   # v1.1.0 optional opening/movement columns
 
 class Document(Base):
     __tablename__ = "documents"
@@ -136,6 +146,8 @@ class Document(Base):
     uploaded_by = Column(String(32)); by_client = Column(Boolean, default=False)
     request_id = Column(String(32))
     extracted_text = Column(Text); extraction_note = Column(String(300))
+    review_status = Column(String(20), default="pending"); review_note = Column(Text); reviewed_by = Column(String(32)); reviewed_at = Column(String(32))
+    version = Column(Integer, default=1); version_of = Column(String(32), index=True); page_count = Column(Integer); ocr_lang = Column(String(20))
     created_at = Column(String(32), default=lambda: now().isoformat())
 
 class Workpaper(Base):
@@ -155,6 +167,8 @@ class Finding(Base):
     workpaper_id = Column(String(32))
     title = Column(String(300)); severity = Column(String(10), default="medium"); description = Column(Text)
     recommendation = Column(Text); status = Column(String(20), default="open")
+    ref = Column(String(20)); account = Column(String(120)); condition = Column(Text); criteria = Column(Text); cause = Column(Text); effect = Column(Text)
+    financial_impact = Column(Money); risk_rating = Column(String(10)); management_response = Column(Text); responsible = Column(String(120)); deadline = Column(String(10))
     created_at = Column(String(32), default=lambda: now().isoformat())
 
 class ModelRun(Base):
@@ -220,6 +234,135 @@ class AuditLog(Base):
     action = Column(String(80)); entity_type = Column(String(40)); entity_id = Column(String(40))
     detail = Column(JSONText)
     prev_hash = Column(String(64)); hash = Column(String(64))
+
+class Rate(TypeDecorator):
+    """FX rate: 8 decimal places, exact."""
+    impl = String(48)
+    cache_ok = True
+    def load_dialect_impl(self, dialect):
+        return dialect.type_descriptor(Numeric(24, 8)) if dialect.name == "postgresql" else dialect.type_descriptor(String(48))
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        v = Decimal(str(value))
+        return v if dialect.name == "postgresql" else format(v, "f")
+    def process_result_value(self, value, dialect):
+        return None if value is None else Decimal(str(value))
+
+# ---------------------------------------------------------------- v1.1.0 audit practice models
+class EngagementStage(Base):
+    __tablename__ = "engagement_stages"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), ForeignKey("tenants.id"), nullable=False, index=True)
+    engagement_id = Column(String(32), ForeignKey("engagements.id"), nullable=False, index=True)
+    seq = Column(Integer, nullable=False); key = Column(String(40), nullable=False)
+    status = Column(String(20), default="pending")          # pending, in_progress, submitted, approved, returned
+    assigned_user_id = Column(String(32)); reviewer_id = Column(String(32)); due_date = Column(String(10))
+    documents = Column(JSONText); updated_at = Column(String(32))
+
+class WorkingPaper(Base):
+    __tablename__ = "working_papers"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), ForeignKey("tenants.id"), nullable=False, index=True)
+    engagement_id = Column(String(32), ForeignKey("engagements.id"), nullable=False, index=True)
+    ref_letter = Column(String(2), nullable=False); number = Column(String(20), index=True); title = Column(String(300))
+    status = Column(String(20), default="draft")            # draft, submitted, in_review, approved, returned, rejected
+    locked = Column(Boolean, default=False); version = Column(Integer, default=1)
+    account_ref = Column(String(120)); opening = Column(Money); debit = Column(Money); credit = Column(Money); closing = Column(Money)
+    objectives = Column(Text); risk_assessment = Column(Text); procedures = Column(Text); sample_details = Column(Text)
+    evidence_refs = Column(JSONText); findings_text = Column(Text); conclusion = Column(Text)
+    preparer_id = Column(String(32)); reviewer_id = Column(String(32)); approval_level = Column(Integer, default=0); required_levels = Column(JSONText)
+    created_at = Column(String(32), default=lambda: now().isoformat()); updated_at = Column(String(32))
+
+class WorkingPaperVersion(Base):
+    __tablename__ = "working_paper_versions"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), nullable=False, index=True)
+    wp_id = Column(String(32), ForeignKey("working_papers.id"), nullable=False, index=True)
+    version = Column(Integer, nullable=False); snapshot = Column(JSONText); saved_by = Column(String(32)); saved_at = Column(String(32)); note = Column(String(200))
+
+class Comment(Base):
+    __tablename__ = "comments"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), nullable=False, index=True)
+    entity_type = Column(String(30), nullable=False, index=True); entity_id = Column(String(32), nullable=False, index=True)
+    kind = Column(String(20), default="comment")            # comment | review_note
+    user_id = Column(String(32)); body = Column(Text); resolved = Column(Boolean, default=False); created_at = Column(String(32), default=lambda: now().isoformat())
+
+class ApprovalEvent(Base):
+    __tablename__ = "approval_events"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), nullable=False, index=True)
+    entity_type = Column(String(30), nullable=False, index=True); entity_id = Column(String(32), nullable=False, index=True)
+    action = Column(String(20), nullable=False); level = Column(Integer); user_id = Column(String(32)); user_role = Column(String(40))
+    reason = Column(Text); version = Column(Integer); ts = Column(String(32), default=lambda: now().isoformat())
+
+class EvidenceLink(Base):
+    __tablename__ = "evidence_links"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), nullable=False, index=True)
+    document_id = Column(String(32), ForeignKey("documents.id"), nullable=False, index=True)
+    link_type = Column(String(20), nullable=False)          # account | procedure | finding | workpaper | stage
+    link_ref = Column(String(120), nullable=False); note = Column(String(300)); created_by = Column(String(32)); created_at = Column(String(32), default=lambda: now().isoformat())
+
+class ExtractedField(Base):
+    __tablename__ = "extracted_fields"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), nullable=False, index=True)
+    document_id = Column(String(32), ForeignKey("documents.id"), nullable=False, index=True)
+    field = Column(String(40)); value = Column(Text); confidence = Column(Integer); page = Column(Integer)
+    status = Column(String(12), default="unverified")       # unverified | verified | rejected
+    verified_value = Column(Text); verified_by = Column(String(32)); verified_at = Column(String(32))
+
+class SamplingRun(Base):
+    __tablename__ = "sampling_runs"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), nullable=False, index=True)
+    engagement_id = Column(String(32), ForeignKey("engagements.id"), nullable=False, index=True)
+    name = Column(String(200)); method = Column(String(20)); seed = Column(Integer); params = Column(JSONText); population = Column(JSONText)
+    population_hash = Column(String(64)); result = Column(JSONText); evaluation = Column(JSONText); created_by = Column(String(32)); created_at = Column(String(32), default=lambda: now().isoformat())
+
+class AdjustingEntry(Base):
+    __tablename__ = "adjusting_entries"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), nullable=False, index=True)
+    engagement_id = Column(String(32), ForeignKey("engagements.id"), nullable=False, index=True)
+    ref = Column(String(20)); description = Column(Text); debit_account = Column(String(120)); credit_account = Column(String(120)); amount = Column(Money)
+    evidence_document_id = Column(String(32)); finding_id = Column(String(32))
+    status = Column(String(20), default="proposed")         # proposed, submitted, approved, rejected
+    classification = Column(String(20), default="adjusted") # adjusted | unadjusted (passed) | waived
+    posting_status = Column(String(24), default="not_posted")  # not_posted | posted_to_audit_schedule  (never an external system)
+    created_by = Column(String(32)); approved_by = Column(String(32)); created_at = Column(String(32), default=lambda: now().isoformat())
+
+class AccountMap(Base):
+    __tablename__ = "account_maps"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), nullable=False, index=True)
+    client_id = Column(String(32), ForeignKey("clients.id"), nullable=False, index=True)
+    code = Column(String(40), nullable=False); category = Column(String(40), nullable=False); fs_caption = Column(String(200))
+    created_by = Column(String(32))
+
+class FxRate(Base):
+    __tablename__ = "fx_rates"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), nullable=False, index=True)
+    rate_date = Column(String(10), nullable=False, index=True); base = Column(String(3), nullable=False); quote = Column(String(3), nullable=False)
+    rate = Column(Rate, nullable=False)                      # 1 base = rate quote
+    source = Column(String(200), nullable=False); created_by = Column(String(32)); created_at = Column(String(32), default=lambda: now().isoformat())
+
+class Message(Base):
+    __tablename__ = "messages"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), nullable=False, index=True)
+    client_id = Column(String(32), ForeignKey("clients.id"), nullable=False, index=True)
+    engagement_id = Column(String(32)); sender_id = Column(String(32)); sender_role = Column(String(40)); body = Column(Text); created_at = Column(String(32), default=lambda: now().isoformat())
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id = Column(String(32), primary_key=True, default=uid)
+    tenant_id = Column(String(32), nullable=False, index=True)
+    user_id = Column(String(32), index=True); client_id = Column(String(32)); text = Column(String(400)); read = Column(Boolean, default=False)
+    created_at = Column(String(32), default=lambda: now().isoformat())
 
 class SchemaMigration(Base):
     __tablename__ = "schema_migrations"

@@ -203,7 +203,7 @@ class TestImportAndApproval(Base):
     def test_bad_file_types_and_garbage(self):
         a = self.login("analyst"); cid = self.cid(a, "Gulf")
         self.assertEqual(self.api("POST", "/api/documents", a, {"client_id": cid, "filename": "x.exe", "content_b64": "AAAA"})[0], 400)
-        self.assertEqual(self.api("POST", "/api/datasets/import", a, {"client_id": cid, "filename": "x.xlsx", "content_b64": base64.b64encode(b"not a zip").decode()})[0], 500)
+        self.assertEqual(self.api("POST", "/api/datasets/import", a, {"client_id": cid, "filename": "x.xlsx", "content_b64": base64.b64encode(b"not a zip").decode()})[0], 400)
     def test_analysis_uses_approved_data_and_dashboard(self):
         a = self.login("analyst"); cid = self.cid(a, "Alfa")
         ds = [d for d in self.api("GET", f"/api/datasets?client_id={cid}", a)[1]]

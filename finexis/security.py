@@ -47,17 +47,26 @@ def fernet(secret_key):
     return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret_key.encode()).digest()))
 
 # ---- RBAC ----
-ROLES = ["system_admin", "managing_partner", "audit_manager", "senior_auditor", "financial_consultant",
+ROLES = ["system_admin", "managing_partner", "engagement_partner", "audit_manager", "senior_auditor", "auditor", "financial_consultant",
          "financial_analyst", "tax_consultant", "client_user", "read_only"]
+# Review seniority used by the approval workflows. system_admin has rank 0 on purpose: administering the system does not confer audit sign-off.
+ROLE_RANK = {"auditor": 0, "financial_analyst": 0, "tax_consultant": 0, "financial_consultant": 0, "read_only": -1, "client_user": -1, "system_admin": -1,
+             "senior_auditor": 1, "audit_manager": 2, "engagement_partner": 3, "managing_partner": 3}
+LEVEL_NAME = {1: "senior_auditor", 2: "audit_manager", 3: "engagement_partner"}
+def rank(role):
+    return ROLE_RANK.get(role, -1)
 
 _READ = {"clients.read", "engagements.read", "audit.read", "models.read", "docs.read", "risk.read", "reports.read", "dashboard.read", "requests.read", "findings.read", "datasets.read"}
+_PRACTICE = {"evidence.review", "adjust.write", "adjust.approve", "fx.write", "clients.archive", "messages.write", "sampling.run"}
 _WRITE_ADV = {"clients.write", "engagements.write", "models.write", "docs.write", "requests.write", "calc.use", "reports.generate", "datasets.write", "ai.use"}
 PERMISSIONS = {
     "system_admin": {"*"},
-    "managing_partner": _READ | _WRITE_ADV | {"audit.write", "audit.review", "models.approve", "datasets.approve", "reports.approve", "risk.write", "findings.write", "users.read", "auditlog.read", "backup.run"},
-    "audit_manager": _READ | _WRITE_ADV | {"audit.write", "audit.review", "models.approve", "datasets.approve", "reports.approve", "risk.write", "findings.write"},
-    "senior_auditor": _READ | _WRITE_ADV | {"audit.write", "audit.review", "risk.write", "findings.write"},
-    "financial_consultant": _READ | _WRITE_ADV | {"risk.write", "models.approve", "reports.approve"},
+    "managing_partner": _PRACTICE | _READ | _WRITE_ADV | {"audit.write", "audit.review", "models.approve", "datasets.approve", "reports.approve", "risk.write", "findings.write", "users.read", "auditlog.read", "backup.run"},
+    "engagement_partner": _READ | _WRITE_ADV | _PRACTICE | {"audit.write", "audit.review", "models.approve", "datasets.approve", "reports.approve", "risk.write", "findings.write", "auditlog.read"},
+    "auditor": _READ | (_WRITE_ADV - {"clients.write", "engagements.write", "reports.generate"}) | {"audit.write", "findings.write", "sampling.run", "messages.write", "adjust.write"},
+    "audit_manager": _PRACTICE | _READ | _WRITE_ADV | {"audit.write", "audit.review", "models.approve", "datasets.approve", "reports.approve", "risk.write", "findings.write"},
+    "senior_auditor": {"evidence.review", "adjust.write", "sampling.run", "messages.write"} | _READ | _WRITE_ADV | {"audit.write", "audit.review", "risk.write", "findings.write"},
+    "financial_consultant": {"fx.write", "messages.write", "sampling.run"} | _READ | _WRITE_ADV | {"risk.write", "models.approve", "reports.approve"},
     "financial_analyst": _READ | (_WRITE_ADV - {"clients.write", "engagements.write"}),
     "tax_consultant": _READ | (_WRITE_ADV - {"clients.write", "engagements.write"}) | {"tax.use"},
     "client_user": {"portal.access"},
