@@ -185,9 +185,22 @@ const VIEWS={
     field(S.lang==="ar"?"من":"Base",h("input",{id:"fxb",value:"USD"})),field(S.lang==="ar"?"إلى":"Quote",h("input",{id:"fxq",value:"SAR"})),field(S.lang==="ar"?"السعر":"Rate",h("input",{id:"fxr"})),field(S.lang==="ar"?"التاريخ":"Date",h("input",{id:"fxd",type:"date",value:"2026-01-01"})),field(S.lang==="ar"?"المصدر":"Source",h("input",{id:"fxs",value:"demo"})),
     h("button",{on:{click:async()=>{try{await api("POST","/api/fx/rates",{base:document.getElementById("fxb").value,quote:document.getElementById("fxq").value,rate:document.getElementById("fxr").value,rate_date:document.getElementById("fxd").value,source:document.getElementById("fxs").value});render()}catch(e){alert(e.message)}}}},t("create")),table(rates,["base","quote","rate","rate_date","source"])),
    h("div",{class:"card"},h("button",{id:"verifybtn",on:{click:async()=>{out.textContent=JSON.stringify(await api("GET","/api/auditlog/verify"))}}},t("verify"))," ",h("button",{class:"alt",on:{click:async()=>{try{out.textContent=JSON.stringify(await api("POST","/api/backup"))}catch(e){out.textContent=e.message}}}},t("backup")),out),
+   await opsCard(),
    h("div",{class:"card"},table(Array.isArray(al)?al.slice(0,30):[],["ts","action","entity","entity_id"])))}
 };
 for(const k of ["analysis","valuation","dd","feasibility","restructuring","costeng","fpa","ifrs","tax"])VIEWS[k]=m=>calcView(m,k);
+
+async function opsCard(){
+ const ar=S.lang==="ar", bk=await api("GET","/api/backups").catch(()=>[]), lim=await api("GET","/api/admin/security-settings").catch(()=>null), la=await api("GET","/api/admin/login-attempts?limit=15").catch(()=>[]);
+ const ai=await api("GET","/api/ai/status").catch(()=>null), kinds=await api("GET","/api/ai/draft-kinds").catch(()=>[]), cls=await api("GET","/api/clients").catch(()=>[]);
+ const out=h("pre",{id:"opsout"}), kind=h("select",{id:"aikind"},kinds.map(k=>h("option",{value:k},k))), cl=h("select",{id:"aicl"},(Array.isArray(cls)?cls:[]).map(c=>h("option",{value:c.id},c.name_en||c.name_ar)));
+ return h("div",{class:"card",id:"opscard"},h("h3",{},ar?"النسخ الاحتياطي والأمان والذكاء الاصطناعي":"Backups, security and AI"),
+  h("h4",{},ar?"سجل النسخ الاحتياطي":"Backup history"),table(Array.isArray(bk)?bk.slice(0,10):[],["created_at","kind","dialect","status","size","encrypted"]),
+  h("h4",{},ar?"حدود الحماية من تخمين كلمة المرور":"Login protection limits"),h("pre",{id:"limits"},lim?JSON.stringify(lim,null,1):"-"),
+  h("h4",{},ar?"آخر محاولات الدخول":"Recent login attempts"),table(Array.isArray(la)?la:[],["ts","email","ip","success"]),
+  h("h4",{},ar?"الذكاء الاصطناعي":"AI drafting"),h("div",{id:"aistatus"},ai?`${ai.provider} | ${ai.note}`:"-"),
+  field(ar?"العميل":"Client",cl),field(ar?"النوع":"Draft kind",kind),
+  h("button",{id:"aidraftbtn",on:{click:async()=>{try{const r=await api("POST","/api/ai/draft",{client_id:cl.value,kind:kind.value});out.textContent=`[${r.ai_status}] ${r.ai_note||""}\n${r.status||""}\n\n`+(r.draft_text||JSON.stringify(r,null,1))}catch(e){out.textContent=e.message}}}},ar?"إنشاء مسودة":"Generate draft"),out)}
 
 async function workflowView(eid){
  const wf=await api("GET",`/api/engagements/${eid}/workflow`);

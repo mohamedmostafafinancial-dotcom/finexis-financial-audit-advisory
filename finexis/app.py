@@ -724,20 +724,25 @@ def backup_list(h):
     from .backup import backup_history
     return backup_history(h.app_ctx["settings"])
 
+def _backup_path(h, p):
+    """Only archives inside the configured backup directory can be verified or restored (no arbitrary file reads)."""
+    root = os.path.realpath(os.path.join(h.app_ctx["settings"].data_dir, "backups"))
+    rp = os.path.realpath(p) if p else ""
+    if not rp or os.path.commonpath([root, rp]) != root or not os.path.isfile(rp): raise HttpError(404, "backup file not found")
+    return rp
+
 @route("POST", "/api/backups/verify")
 def backup_verify(h):
     h.need("backup.run")
     from .backup import verify_archive
-    p = h.body().get("path")
-    if not p or not os.path.isfile(p): raise HttpError(404, "backup file not found")
+    p = _backup_path(h, h.body().get("path"))
     return verify_archive(h.app_ctx["settings"], p)
 
 @route("POST", "/api/backups/restore")
 def backup_restore(h):
     h.admin_only("only a system admin can restore: a restore replaces current data")
     from .backup import restore_backup
-    p = h.body().get("path")
-    if not p or not os.path.isfile(p): raise HttpError(404, "backup file not found")
+    p = _backup_path(h, h.body().get("path"))
     n = restore_backup(h.app_ctx["settings"], p); h.audit("backup_restored", detail={"file": os.path.basename(p), "files": n})
     return {"restored_files": n}
 

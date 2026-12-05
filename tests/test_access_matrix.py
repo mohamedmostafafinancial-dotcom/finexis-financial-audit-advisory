@@ -50,3 +50,10 @@ class TestClientPortalIsolation(P):
             c, _ = self.api(m, p, self.t["client"], body if body is not None else ({} if m != "GET" else None))
             if c != 403: bad.append(f"{m} {p} -> {c}")
         self.assertEqual(bad, [])
+
+class TestBackupPathConfinement(Base):
+    def test_verify_and_restore_reject_paths_outside_backup_dir(self):
+        t = self.login("admin")
+        for ep in ("/api/backups/verify", "/api/backups/restore"):
+            for p in ("/etc/passwd", "../../etc/passwd", self.tmp + "/t.db"):
+                self.assertEqual(self.api("POST", ep, t, {"path": p})[0], 404, (ep, p))

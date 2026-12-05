@@ -38,6 +38,11 @@ const check=(n,ok,d)=>{results.push({n,ok:!!ok,d});console.log((ok?"PASS ":"FAIL
  await shot("dashboard_en");
  await ev("document.querySelector('nav a[data-nav=\"audit\"]').click()");await sleep(1500);
  check("risk heatmap renders 25 cells",await ev("document.querySelectorAll('#heatmap div').length===25"));await shot("risk_en");
+ await ev("document.querySelector('nav a[data-nav=\"admin\"]').click()");await sleep(1800);
+ check("admin shows backups/security/AI card",await ev("!!document.getElementById('opscard')&&!!document.getElementById('limits')"));
+ await ev("document.getElementById('aikind').selectedIndex=0;document.getElementById('aidraftbtn').click()");
+ check("AI draft with no key shows offline, labelled rule-based draft",await waitFor("/offline/i.test(document.getElementById('opsout').innerText)&&/DRAFT/.test(document.getElementById('opsout').innerText)",8000),await ev("document.getElementById('opsout').innerText.slice(0,160)"));
+ await shot("admin_ops_en");
  check("no uncaught JS exceptions",errs.length===0,errs.join(" | "));
  // portal confinement
  await ev("sessionStorage.clear();localStorage.lang='en'");await goto(base+"/portal.html");
