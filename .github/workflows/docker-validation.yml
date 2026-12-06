@@ -44,7 +44,7 @@ jobs:
         run: docker compose build app
       - name: "Job 1: verify image is non-root and has a healthcheck"
         run: |
-          IMG=$(docker compose images app --quiet)
+          IMG=$(docker compose config --images | head -1)
           test "$(docker image inspect "$IMG" --format '{{.Config.User}}')" = "finexis"
           docker image inspect "$IMG" --format '{{json .Config.Healthcheck}}' | grep -q health/ready
           ! docker history "$IMG" --no-trunc | grep -iE 'SMTP_PASSWORD|AI_API_KEY|SECRET_KEY='
