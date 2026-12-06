@@ -4,7 +4,7 @@ Exercises the load-bearing flows end to end over HTTP: login, MFA surface, clien
 working papers, evidence upload, workflow action, report generation, and the v1.2.1 pagination envelope.
 Exits non-zero on the first failed check. Credentials come from the environment, never from this file.
 """
-import base64, json, os, sys, urllib.request, urllib.error
+import base64, hashlib, hmac, json, os, struct, sys, time, urllib.request, urllib.error
 
 BASE = os.environ.get("FINEXIS_BASE_URL", "http://127.0.0.1:8080").rstrip("/")
 EMAIL = os.environ["FINEXIS_ADMIN_EMAIL"]; PW = os.environ["FINEXIS_ADMIN_PASSWORD"]
@@ -25,11 +25,24 @@ def call(method, path, token=None, body=None, expect=200):
         print(json.dumps(data)[:500]); sys.exit(1)
     return data
 
+def totp(secret):
+    key = base64.b32decode(secret.upper())
+    hs = hmac.new(key, struct.pack(">Q", int(time.time() // 30)), hashlib.sha1).digest()
+    o = hs[-1] & 0x0F
+    return str((int.from_bytes(hs[o:o + 4], "big") & 0x7FFFFFFF) % 1000000).zfill(6)
+
 def main():
     health = call("GET", "/api/health")
     assert health["status"] == "ok", health
     call("GET", "/api/health/ready")
-    tok = call("POST", "/api/auth/login", body={"email": EMAIL, "password": PW})["token"]
+    login = call("POST", "/api/auth/login", body={"email": EMAIL, "password": PW})
+    tok = login["token"]
+    if login.get("mfa_setup_required"):
+        secret = call("POST", "/api/auth/mfa/setup", tok)["secret"]
+        r = call("POST", "/api/auth/mfa/confirm", tok, {"otp": totp(secret)}, expect=(200, 400))
+        if r.get("error"):   # time-window boundary: retry once with a fresh code
+            call("POST", "/api/auth/mfa/confirm", tok, {"otp": totp(secret)})
+        print("PASS mfa setup + TOTP confirm (production MFA gate exercised)")
     me = call("GET", "/api/auth/me", tok)
     print("PASS mfa surface:", "mfa_enabled" in me or "mfa" in json.dumps(me).lower())
     cl = call("POST", "/api/clients", tok, {"name_en": "CI Smoke Co (fictional)", "country": "SA", "cr_number": "1010555555"})
