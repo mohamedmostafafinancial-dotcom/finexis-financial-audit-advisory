@@ -32,6 +32,10 @@ jobs:
       - uses: actions/checkout@v4
 
       # ---------- Job 1 - Docker Build ----------
+      - name: "Job 1: write the throwaway CI .env (compose declares env_file: .env; real secrets are never written)"
+        run: |
+          printf 'DATABASE_URL=postgresql+psycopg2://finexis:%s@db:5432/finexis\nFINEXIS_SECRET_KEY=%s\nDB_PASSWORD=%s\nFINEXIS_ENV=production\n' \
+            "$DB_PASSWORD" "$FINEXIS_SECRET_KEY" "$DB_PASSWORD" > .env
       - name: "Job 1: validate Docker configuration"
         run: |
           docker build --check .
@@ -47,10 +51,7 @@ jobs:
 
       # ---------- Job 2 - Docker Compose ----------
       - name: "Job 2: start PostgreSQL, backend and frontend (single app service)"
-        run: |
-          printf 'DATABASE_URL=postgresql+psycopg2://finexis:%s@db:5432/finexis\nFINEXIS_SECRET_KEY=%s\nDB_PASSWORD=%s\nFINEXIS_ENV=production\n' \
-            "$DB_PASSWORD" "$FINEXIS_SECRET_KEY" "$DB_PASSWORD" > .env
-          docker compose up -d
+        run: docker compose up -d
       - name: "Job 2: wait for health checks and verify service connectivity"
         run: |
           for i in $(seq 1 60); do
