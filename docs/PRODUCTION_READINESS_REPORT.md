@@ -1,42 +1,48 @@
-# FINEXIS v1.2.0 Production Readiness Report
+# FINEXIS v1.2.1 Production Readiness Report
 
-**Verdict: NOT declared Production Ready. Not merged to main.** Two of the 18 acceptance criteria are not met (Docker build/run, live AI provider). Details below.
+**Verdict: READY FOR REVIEW. Not merged to main, not declared Production Ready.** Real SMTP and real AI provider validation are outstanding (no credentials provided), and Docker validation depends on the GitHub Actions run whose result is recorded in TEST_REPORT.md after push.
 
-## Acceptance criteria (section 16)
-| # | Criterion | Status |
-|---|---|---|
-| 1 | v1.1.0 functions still work | Met: all v1.1.0 tests pass (186 total) |
-| 2 | SQLite tests pass | Met: 186/186 |
-| 3 | PostgreSQL tests pass | Met: 186/186 on PG 16.2 (run per module) |
-| 4 | Backup and restore on both engines | Met in tests (SQLite snapshot, pg_dump/pg_restore) |
-| 5 | Login protection | Met |
-| 6 | Role permissions tested | Met: 8-role matrix + client user |
-| 7 | Client data isolation tested | Met (existing isolation tests plus portal matrix) |
-| 8 | New reports work | Met: 7 new kinds generate PDF/DOCX/XLSX in AR and EN |
-| 9 | AI works with a valid provider | NOT met: never tested against a real provider, only a local stub |
-| 10 | No fake AI output offline | Met |
-| 11 | Docker built, run and tested | NOT met: no Docker daemon available. Dockerfile/compose hardened but unbuilt |
-| 12 | Restore tested | Met (unit tests and API restore on PG) |
-| 13 | Performance documented | Met for response time and errors; CPU, memory, DB connections not measured |
-| 14 | Financial reference tests | Met: 21 tests |
-| 15 | Arabic and English UI | Met: 34/34 headless Chrome |
-| 16 | Features tied to real data | Met for implemented features; see gaps |
-| 17 | No unaddressed critical/high security issue | No known critical open; no external pen test done |
-| 18 | Docs reflect actual state | Met to the best of this audit |
+## What v1.2.1 added over v1.2.0
+
+- Database-level pagination on every list section, with a paged-table UI (envelope: page, page_size, total_records, total_pages, has_next, has_prev; whitelisted sorting; search; legacy array mode preserved).
+- Workflow UI completion: stage reject, reopen (mandatory reason), escalation notifications, engagement complete/cancel, and a workflow dashboard.
+- Real SMTP email system: durable queue, exponential-backoff retries, duplicate prevention, per-user AR/EN preferences, bilingual templates, admin status/test/queue endpoints.
+- Self-service password reset: hashed single-use 30-minute tokens, rate limiting, enumeration-safe responses, full session revocation, security audit logging, forgot-password UI.
+- AI provider health endpoint; migration 0004 (SQLite + PostgreSQL); GitHub Actions Docker validation workflow.
+
+## Test evidence (real runs only - see docs/TEST_REPORT.md)
+
+| Suite | Result |
+|---|---|
+| SQLite, all 17 modules | 212/212 PASS |
+| PostgreSQL 16, all 17 modules | 212/212 PASS |
+| Headless Chrome UI | 34/34 PASS |
+| Financial reference | 21/21 PASS |
+| Load, 50 concurrent users | 2970 requests, 0 errors, p95 = 497ms (v1.2.0 baseline 467ms; +6%, documented) |
+
+## Acceptance criteria (v1.2.1 spec)
+
+| Criterion | Status |
+|---|---|
+| Pagination implemented and tested (SQLite + PostgreSQL) | Met |
+| Workflow actions complete and tested, all roles | Met |
+| Email system complete | Code met; real SMTP delivery NOT TESTED (no credentials) |
+| Password reset complete and tested | Met |
+| AI provider integration complete | Code met; real provider NOT TESTED (no key) |
+| Docker validated | Via GitHub Actions; result in TEST_REPORT.md after the run |
+| Regression testing | Met: 212/212 on both databases, 34/34 browser |
+| Performance re-tested and compared | Met: p95 497ms vs 467ms baseline |
+| Security validation | Met by automated suite; no external pen test |
+| Documentation complete | Met |
+
+## Integration status
+
+| Integration | Code Complete | Locally Tested | Real Tested |
+|---|---|---|---|
+| Docker | PASS | NOT TESTED (no Docker in dev env) | PENDING - GitHub Actions run after push; updated in TEST_REPORT.md |
+| AI Provider | PASS | PASS (stub/contract tests) | NOT TESTED - no API key; NOT CONFIGURED |
+| SMTP | PASS | PASS (queue tests) | NOT TESTED - no credentials; NOT CONFIGURED |
 
 ## Remaining issues
-- Docker unvalidated. Compose/Dockerfile may need fixes on first real build (PGDG repo step needs internet at build time).
-- AI untested against a real provider and with real data.
-- No pagination on list endpoints; load tested only with demo-size data.
-- UI has no buttons yet for reopen, reassign, due date, lock/unlock, checklist (API and tests exist).
-- No self-service password reset (admin reset only), no email delivery of notifications.
-- Escalations run only when a manager calls the endpoint; no scheduler.
-- Backups are local only; off-site copy is the operator's job. Cross-major-version restore untested.
-- Single-process server; no rate limiting beyond login protection; TLS must come from a reverse proxy.
-- Audit report draft never issues an opinion by design.
 
-## Operational readiness
-Suitable for a supervised pilot on a Docker host after one real `docker compose up --build`, with HTTPS in front, a tested restore, and an off-site backup copy. Not ready to be the sole system of record before the items above are closed.
-
-## Merge decision
-Branch only (`feature/v1.2.0-production-readiness`). Merge to main after: Docker build and run verified, AI verified with a real provider (or criterion formally waived by the owner).
+See KNOWN_LIMITATIONS.md. The merge decision belongs to the repository owner; no merge was performed.

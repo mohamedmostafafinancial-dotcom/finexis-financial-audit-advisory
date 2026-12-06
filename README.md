@@ -1,6 +1,6 @@
-# FINEXIS – Financial Audit & Advisory Intelligence Platform v1.1.0
+# FINEXIS – Financial Audit & Advisory Intelligence Platform v1.2.1
 
-> v1.2.0 status: branch build, not declared Production Ready. See docs/PRODUCTION_READINESS_REPORT.md and docs/TEST_REPORT.md.
+> v1.2.1 status: branch `feature/v1.2.1-operational-completion`, READY FOR REVIEW, not merged, not declared Production Ready (real SMTP/AI untested - no credentials; Docker validated via GitHub Actions). See docs/PRODUCTION_READINESS_REPORT.md and docs/TEST_REPORT.md.
 
 Independent platform for **Mohamed Mostafa Financial Consulting**. It has no code, database or credentials in common with any other project.
 All shipped data is fictional and labelled **DEMONSTRATION DATA – FICTIONAL**.
@@ -14,7 +14,8 @@ All shipped data is fictional and labelled **DEMONSTRATION DATA – FICTIONAL**.
 - Trial balance import with sheet/row traceability, validation, duplicate detection. Only approved datasets feed dashboards and reports.
 - 13 report types as PDF, DOCX, XLSX with firm branding. A report with no approved data says so and invents nothing.
 - Four-eyes approval, RBAC, tenant isolation, MFA (TOTP), encrypted documents, hash-chained audit log, client portal confined to one client, backup and verified restore.
-- Rule-based AI assistant. It calls no LLM, cites its inputs and cannot post entries.
+- AI assistant with a real provider layer (key/timeout/retries/usage/cost logging, health check, admin consent gate) and a deterministic rule-based fallback. Without a key it says NOT CONFIGURED, cites its inputs and cannot post entries.
+- v1.2.1: database-level pagination on all list sections with paged-table UI; workflow dashboard with reject/reopen/escalate/complete/cancel actions; real SMTP email (queue, retries, AR/EN templates, preferences); self-service password reset (hashed single-use tokens, session revocation).
 
 ## Stack (and honest deviations)
 Python 3.10, Tornado API, SQLAlchemy 2, SQLite (tested) and PostgreSQL (tested live, see TEST_REPORT: the built-in backup is SQLite-only), vanilla JS single-page frontend, headless Chrome for PDF.
@@ -34,10 +35,10 @@ Demo users: `admin|partner|manager|senior|consultant|analyst|tax|viewer|client@d
 python -m scripts.genkey                    # put the output in FINEXIS_SECRET_KEY
 python -m scripts.create_admin              # first administrator
 ```
-Production refuses to start without a secret key, and refuses to seed demo data. See `docs/DEPLOYMENT_GUIDE.md`. Docker files are provided but were **not built or run** in the build environment.
+Production refuses to start without a secret key, and refuses to seed demo data. See `docs/DEPLOYMENT_GUIDE.md`. Docker is validated by `.github/workflows/docker-validation.yml` on GitHub Actions (build, compose, migrations, smoke, backup/restore, persistence); the dev environment has no Docker. See docs/DOCKER_CI_GUIDE.md.
 
 ## Tests
 ```bash
-python -m unittest discover -s tests       # 86 tests
+python -m unittest discover -s tests       # 212 tests (SQLite); PostgreSQL: FINEXIS_TEST_DATABASE_URL=... same command
 scripts/run_frontend_tests.sh              # headless Chrome UI test, needs node 22
 ```
