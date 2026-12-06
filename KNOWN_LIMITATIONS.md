@@ -6,7 +6,7 @@ Everything not implemented or not verified, stated plainly.
 
 1. **Real SMTP delivery: NOT TESTED.** The email system is complete (queue, retries, dedupe, preferences, templates, admin endpoints) and covered by tests that prove nothing is ever reported sent without SMTP acceptance, but no real SMTP credentials were provided, so no message was ever delivered to a real mailbox. Configure `SMTP_*` and use `POST /api/admin/email/test`.
 2. **Real AI provider: NOT TESTED.** The provider layer (key config, timeout, retries, usage/cost logging, health check, consent gate) is complete and stub/contract-tested, but no API key was provided, so no real provider call was ever made. Stub tests are not claimed as provider tests.
-3. **Docker build/compose/runtime: NOT TESTED locally.** Docker is unavailable in the development environment. Validation runs via `.github/workflows/docker-validation.yml` on GitHub Actions after push; the real run result is recorded in `docs/TEST_REPORT.md`. Until that run passes, Docker remains unvalidated.
+3. **Docker: PASS on GitHub Actions (https://github.com/mohamedmostafafinancial-dotcom/finexis-financial-audit-advisory/actions/runs/47605928850); NOT TESTED locally.** Docker is unavailable in the development environment. Validation runs via `.github/workflows/docker-validation.yml` on GitHub Actions after push; the real run result is recorded in `docs/TEST_REPORT.md`. Until that run passes, Docker remains unvalidated.
 
 ## By design / known constraints
 

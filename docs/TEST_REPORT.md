@@ -38,7 +38,7 @@ Process smoke checks (same run): production boot on PostgreSQL PASS, schema migr
 
 | Integration | Code Complete | Locally Tested | Real Tested |
 |---|---|---|---|
-| Docker | PASS (workflow + smoke/backup scripts) | NOT TESTED (Docker unavailable in dev environment) | NOT TESTED - pending GitHub Actions run; this table is updated with the real run result after push |
+| Docker | PASS (workflow + smoke/backup scripts) | NOT TESTED locally (no Docker in dev env) | PASS - GitHub Actions run https://github.com/mohamedmostafafinancial-dotcom/finexis-financial-audit-advisory/actions/runs/47605928850 succeeded (build, compose, migrations, smoke incl. MFA/pagination/workflow/report, backup/restore, persistence, cleanup). Three earlier runs failed on real bugs, fixed in commits ac6104a, c6380c7, 0a9dd7f, 1c566df |
 | AI Provider | PASS | PASS (stub/contract/consent/retry/usage tests) | **NOT TESTED** - no API key provided; state NOT CONFIGURED |
 | SMTP | PASS | PASS (queue/prefs/dedupe/never-false-sent tests) | **NOT TESTED** - no SMTP credentials provided; state NOT CONFIGURED |
 
